@@ -4,7 +4,7 @@ Local checks on 5 December 2026. These results do not establish actual machine a
 
 ## Automated
 
-- Python rule/provider/planner/API tests pass, using synthetic fixtures and HTTPX mock transports.
+- All 38 Python rule/provider/planner/API tests pass, using synthetic fixtures and HTTPX mock transports.
 - SQLite tests verify request coordination across two database connections, concurrency slots, budgets, shared cooldown and cache-miss deduplication.
 - Retry tests cover no 403 retry, 429 cooldown, escalating backoff, attempt accounting and malformed JSON.
 - Routing tests cover all modes, return-off behaviour, dwell/onward timing, extra-time limits, excluded-machine fallback, stale operating status, source isolation, and optional rail versus bus stopovers.
@@ -19,6 +19,8 @@ Local checks on 5 December 2026. These results do not establish actual machine a
 - Editing an address disables planning until a result is selected. Arrow Down and Enter select a result. The help dialog takes focus and Escape closes it.
 - Desktop and 390-pixel mobile layouts were inspected; the mobile document had no horizontal overflow.
 - Map tiles and route geometry rendered. No browser-console error appeared in the inspected session.
+
+GitHub Actions passed for commit `30f930b`: [workflow result](https://github.com/dphyy/BCRSMap/actions/runs/47381382499).
 
 ## Remaining release checks
 

@@ -380,7 +380,7 @@ function App() {
       setSelected(result.options[0] || result.baseline);
       if (result.machines.length) setMachines(result.machines);
       setClock(Date.now());
-      if (overrides.excluded)
+      if (overrides.excluded?.length)
         setToast(
           result.options.length
             ? "Found another return option."
