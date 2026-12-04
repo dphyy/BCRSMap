@@ -6,21 +6,21 @@ Updated 5 December 2026, Asia/Singapore. The owner requested Python during imple
 
 | Milestone | Status and evidence |
 | --- | --- |
-| M0 | OneMap verified with five live probes and a browser journey. BCRS live access blocked by 403; live release gate remains open. |
+| M0 | OneMap verified with five probes. Public finder browser collection now works; source telemetry age, exact entrance coordinates and broad reuse rights remain unknown. |
 | M1 | Python/FastAPI, SQLite migrations, React/Vite and CI implemented. |
-| M2 | Normalized feed adapter, freshness, eligibility, cache and shared limits implemented and tested. Official feed verification remains blocked. |
-| M3 | Baseline, endpoint returns, timed onward segments, mode filtering and ranking implemented. Live ordinary routing verified; real return routing awaits the feed. |
+| M2 | Normalized feed adapter, freshness, eligibility, cache and shared limits implemented and tested. Website-label adapter and shared request budgets verified; an official telemetry feed remains unavailable. |
+| M3 | Baseline, endpoint returns, timed onward segments, mode filtering and ranking implemented. Live ordinary routing and a real Raffles Hall–UTown return-aware walking route verified. |
 | M4 | Responsive UI, map/search, cards, itinerary, refresh, fallback and late-response protection implemented. Browser QA recorded in VALIDATION.md. |
-| M5 | Local prototype available. Owner-only hosting and physical pilot remain pending; no real return attempt is claimed. |
+| M5 | Local prototype available. Website-backed local prototype verified. Optional hosting and physical pilot remain pending; no real return attempt is claimed. |
 | M6 | Optional rail/bus stopovers implemented with synthetic tests. Real transfer/access and fare validation remain pending. |
 
-The deliverable is a local prototype, not a completed live recycling pilot. See [FEASIBILITY.md](FEASIBILITY.md) for the remaining external dependency.
+The deliverable is a local prototype, not a completed physical recycling pilot. The owner accepted the public website status labels as the availability basis on 5 December; the policy explicitly discloses unknown telemetry age. See [FEASIBILITY.md](FEASIBILITY.md) for evidence and remaining limitations. Optional hosting and the owner’s physical pilot remain release follow-ups rather than claims of completed agent work.
 
 ## Outcome and definition of success
 
 Build a personal-use Singapore journey planner that helps its owner successfully return eligible containers with an acceptable detour. It must compare complete journeys, explain the inconvenience added and never present stale or missing observations as confirmed current availability.
 
-The MVP is complete when:
+The local software acceptance criteria are below; the physical pilot is a separate owner acceptance step:
 
 - Origin/destination search, current-location permission and map pin selection work on mobile and desktop.
 - Mixed transit, rail-only, bus-only and walking choices are validated against every returned leg. Walking access is allowed in transit modes. Rail is labelled MRT/LRT unless a strict MRT-only filter has been verified.
@@ -29,7 +29,7 @@ The MVP is complete when:
 - Machine operating state, relevant capacity and access hours are suitable under the documented eligibility policy. Status freshness is visible and refresh failures cannot silently become availability.
 - Route cards compare total duration, added duration, walking, extra boarding and the ordinary baseline at the same departure time and mode.
 - A refresh before departure and an unavailable-machine fallback work without duplicate request bursts.
-- Automated checks pass and the owner completes the personal pilot described under M5.
+- Automated checks pass. The personal pilot described under M5 remains required before claiming real-world journey quality.
 
 This is a recommendation based on reported observations, not a reservation or guarantee of machine capacity at arrival.
 
@@ -44,7 +44,7 @@ This is a recommendation based on reported observations, not a reservation or gu
 - Default maximum added time of 10 minutes and return allowance of 3 minutes, both configurable assumptions pending user calibration.
 - Exclude unknown, stale, full, faulty, closed or filling-fast machines from confident recommendations.
 - Store machine metadata and latest observations; save preferences and optional named places on the user's device.
-- An owner-only hosted pilot after local validation, with minimal application logs.
+- An optional owner-only hosted pilot after local validation, with minimal application logs; local loopback operation is the supported initial setup.
 
 ### Subsequent release
 
@@ -59,7 +59,7 @@ Native apps, Telegram interface, turn-by-turn navigation, background location tr
 
 ## Delivery milestones
 
-Milestones are ordered by dependency, not fixed calendar promises. Do not proceed past the live-data gate on assumptions or mock responses.
+Milestones are ordered by dependency, not fixed calendar promises. Live status must come from an observed provider response or rendered public website label, with its provenance and age limitations visible. Synthetic responses cannot establish live integration.
 
 ### M0 — Verify providers and record evidence
 
@@ -77,7 +77,7 @@ Exit criteria:
 - An authorized read path returns identifiable machines, usable coordinates and enough operational/capacity information for a conservative eligibility decision.
 - Freshness can be represented honestly: distinguish source timestamps from retrieval times and disclose when source age is unknown.
 - At least one public-transport provider returns usable, time-aware routes and the requested modes can be enforced.
-- If data access fails, report the blocker and continue only with clearly marked mock UI work; live-availability completion remains blocked.
+- If all live data access fails, report it and retain the ordinary route; never substitute demo observations. The owner-approved website-label policy is a separate supported basis from source-timestamped telemetry.
 
 ### M1 — Application foundation
 

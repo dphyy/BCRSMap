@@ -1,0 +1,167 @@
+import pytest
+from bcrsmap.demo import PLACES
+from bcrsmap.models import Observation, availability_reason, fresh, now_ms
+from bcrsmap.website import machine_from_card, website_hours, website_state
+
+
+@pytest.mark.parametrize(
+    "label,state",
+    [
+        ("In Operation", "available"),
+        (" Filling   Fast ", "filling_fast"),
+        ("Bin Full", "full"),
+        ("Not In Operation", "unknown"),
+        ("", "unknown"),
+    ],
+)
+def test_website_labels_follow_owner_policy(label, state):
+    assert website_state(label) == state
+
+
+@pytest.mark.parametrize(
+    "label,eligible", [("In Operation", True), ("Filling Fast", False), ("Bin Full", False)]
+)
+def test_website_status_is_used_without_inventing_fill_percentage(label, eligible):
+    now = now_ms()
+    machine = machine_from_card(
+        {
+            "name": "Fixture return point",
+            "address": "Test address 123456",
+            "status": label,
+            "checked_at": now,
+            "hours": "Mon - Sun: 24 Hrs",
+        },
+        PLACES[0],
+    )
+    assert (availability_reason(machine, now) is None) is eligible
+    assert machine.capacity.fill_percent is None
+    assert machine.capacity.source_updated_at is None
+    assert machine.capacity.website_checked_at == now
+    assert machine.location_basis == "address"
+
+
+def test_cached_website_status_cannot_be_rejuvenated_by_fetch_time():
+    now = now_ms()
+    reading = Observation(
+        status="available", basis="website", website_checked_at=now - 121000, fetched_at=now
+    )
+    assert not fresh(reading, now)
+    reading.website_checked_at = now
+    assert fresh(reading, now)
+    reading.source_updated_at = now - 300000
+    assert not fresh(reading, now)
+
+
+def test_telemetry_still_requires_original_source_timestamp():
+    assert not fresh(Observation(status="available", fetched_at=now_ms()), now_ms())
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Mon - Sun: 24 Hrs", "always"),
+        ("Mon - Fri: 24 Hrs", "unknown"),
+        ("Unknown", "unknown"),
+        ("Mon - Sun: 25:00 - 26:00", "unknown"),
+    ],
+)
+def test_unsupported_hours_are_not_treated_as_open(text, expected):
+    assert website_hours(text) == expected
+
+
+def test_daily_hours_support_12_and_24_hour_clocks():
+    assert website_hours("Mon - Sun: 7:00 am - 11:00 pm") == website_hours(
+        "Mon - Sun: 07:00 - 23:00"
+    )
+
+
+async def test_browser_request_slot_is_released_by_response_events():
+    from types import SimpleNamespace
+
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines
+
+    class Request:
+        resource_type = "fetch"
+        url = "https://returnright.sg/example-api"
+
+    class Route:
+        request = Request()
+        continued = False
+
+        async def continue_(self):
+            self.continued = True
+
+        async def abort(self):
+            raise AssertionError("Unexpected abort")
+
+    store = Store()
+    collector = WebsiteMachines(store, None)
+    route = Route()
+    await collector._guard(route)
+    assert route.continued
+    assert store.state("bcrs")["slot0"] > now_ms()
+    collector._response(
+        SimpleNamespace(request=route.request, status=429, headers={"retry-after": "60"})
+    )
+    assert store.state("bcrs")["slot0"] == 0
+    assert store.state("bcrs")["cooldown"] >= now_ms() + 59000
+    assert not collector.pending
+    store.close()
+
+
+async def test_cached_cards_preserve_check_time_and_skip_unusable_machines():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines
+
+    checked = now_ms() - 30000
+    card = {
+        "name": "Fixture return point",
+        "address": "Test address 123456",
+        "status": "In Operation",
+        "checked_at": checked,
+        "hours": "Mon - Sun: 24 Hrs",
+    }
+    maps = AsyncMock()
+    maps.nearby_postal.return_value = "123456"
+    maps.search.return_value = [PLACES[0]]
+    store = Store()
+    collector = WebsiteMachines(store, maps)
+    collector._collect = AsyncMock(
+        return_value=[
+            card,
+            {**card, "name": "Full machine", "status": "Bin Full"},
+            {**card, "name": "Almost full", "status": "Filling Fast"},
+            {**card, "name": "Unknown hours", "hours": ""},
+        ]
+    )
+    first = await collector.get(PLACES[:2])
+    second = await collector.get(PLACES[:2])
+    assert len(first) == len(second) == 1
+    assert second[0].capacity.website_checked_at == checked
+    assert second[0].capacity.fetched_at == checked
+    collector._collect.assert_awaited_once_with(["123456"])
+    assert maps.search.await_count == 2  # OneMap results are not persistently cached.
+    store.close()
+
+
+async def test_failed_collection_is_suppressed_without_reusing_available_status():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.models import ProviderError
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines
+
+    maps = AsyncMock()
+    maps.nearby_postal.return_value = "123456"
+    store = Store()
+    collector = WebsiteMachines(store, maps)
+    collector._collect = AsyncMock(side_effect=ProviderError("unavailable", "Finder unavailable"))
+    for _ in range(2):
+        with pytest.raises(ProviderError):
+            await collector.get(PLACES[:2])
+    collector._collect.assert_awaited_once()
+    maps.search.assert_not_awaited()
+    store.close()

@@ -6,6 +6,8 @@ export type Observation = {
   fillPercent?: number;
   fetchedAt: number;
   sourceUpdatedAt?: number;
+  basis?: "telemetry" | "website";
+  websiteCheckedAt?: number;
 };
 export type Machine = Point & {
   id: string;
@@ -14,6 +16,8 @@ export type Machine = Point & {
   hours: "always" | "unknown" | { open: number; close: number };
   operating: Observation;
   capacity: Observation;
+  statusLabel?: string;
+  locationBasis?: "machine" | "address";
   source: Source;
 };
 export type Leg = {
@@ -40,6 +44,7 @@ export type Option = {
   reason: string;
 };
 export type Plan = {
+  availabilityError?: boolean;
   baseline: Option;
   options: Option[];
   machines: Machine[];
@@ -78,13 +83,14 @@ export const time = (ms: number) =>
     timeZone: "Asia/Singapore",
   });
 export function isFresh(m: Machine, now: number) {
-  return [m.operating, m.capacity].every(
-    (s) =>
-      s.sourceUpdatedAt != null &&
-      [s.sourceUpdatedAt, s.fetchedAt].every(
-        (t) => now - t >= -10000 && now - t <= 120000,
-      ),
-  );
+  return [m.operating, m.capacity].every((s) => {
+    const checked =
+      s.basis === "website" ? s.websiteCheckedAt : s.sourceUpdatedAt;
+    if (checked == null) return false;
+    const times = [checked, s.fetchedAt];
+    if (s.sourceUpdatedAt != null) times.push(s.sourceUpdatedAt);
+    return times.every((t) => now - t >= -10000 && now - t <= 120000);
+  });
 }
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);

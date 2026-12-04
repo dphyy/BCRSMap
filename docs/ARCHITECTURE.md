@@ -6,7 +6,7 @@ Implemented prototype, 5 December 2026. Rate limits are conservative application
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
-| Backend | Python 3.13, FastAPI, Pydantic, HTTPX | Validation, routing, provider calls and eligibility |
+| Backend | Python 3.13, FastAPI, Pydantic, HTTPX, Playwright | Validation, routing, provider calls and eligibility |
 | Storage | SQLite with WAL and SQL migrations | Machine cache, request budgets, leases and cooldowns |
 | Frontend | React, TypeScript, Vite | Search, preferences, itinerary and status displays |
 | Map | Leaflet and OneMap tiles | Map rendering, route geometry and pin selection |
@@ -29,7 +29,9 @@ Walking access remains permitted in bus/rail modes. Before/after-transit mode re
 
 ## Eligibility
 
-Both operating and capacity observations must have source timestamps and retrieval timestamps no older than 120 seconds, with at most 10 seconds of future clock skew. A fresh retrieval cannot refresh old telemetry. Operating and capacity states must both be `available`; reported fill of 70% or more is excluded as a conservative personal threshold. Unknown hours, unsupported material semantics, full, faulty and filling-fast machines do not qualify. Hours must cover arrival through return completion. Overnight windows are supported; holidays and multiple daily windows are not yet modelled.
+Telemetry feeds require both source and retrieval timestamps no older than 120 seconds, with at most 10 seconds of future clock skew. A fresh retrieval cannot refresh old telemetry. Website observations instead carry the time the rendered label was checked; the underlying operator update time stays null and is disclosed as unknown. Only the website collector can create this provenance: feed input cannot opt out of the source-age requirement. Both website observations must be checked within 120 seconds; reading a cached card does not renew that time. Operating and capacity states must both be `available`; reported fill of 70% or more is excluded as a conservative personal threshold. Unknown hours, unsupported material semantics, full, faulty and filling-fast machines do not qualify. Hours must cover arrival through return completion. Overnight windows are supported; holidays and multiple daily windows are not yet modelled.
+
+The website policy follows the owner’s interpretation: `In Operation` means accepting containers; `Filling Fast` and `Bin Full` are excluded. Unknown labels are ineligible; no fill percentage or material-specific guarantee is inferred. Daily hours can be parsed; unsupported weekly schedules remain unknown and ineligible. Published addresses are geocoded through OneMap and visibly labelled as estimates, not verified machine entrances.
 
 The configured feed normalizer must establish that all intended materials are supported and combine compartment statuses conservatively. The UI does not collect material types, so a feed with unresolved material support is not suitable for live use.
 
@@ -37,17 +39,19 @@ The configured feed normalizer must establish that all intended materials are su
 
 | Resource | Policy |
 | --- | --- |
-| Machine observations | 120-second successful cache, source age checked independently |
-| Machine metadata | Per-machine 24-hour retention; partial responses preserve absent IDs without reusing their status |
+| Machine observations | Feed cache: 120 seconds, source age checked independently. Website cards: until 120 seconds after earliest check |
+| Feed machine metadata | Per-machine 24-hour retention; partial responses preserve absent IDs without reusing their status |
 | Failed machine refresh | Suppressed for at least 30 seconds, or longer cooldown |
 | OneMap routes and addresses | No persistent cache pending data-storage policy review |
 | Identical active journeys | Coalesced in memory within a process |
-| Feed refresh | SQLite resource lease coalesces concurrent misses |
+| Feed/website refresh | SQLite resource lease coalesces identical misses; one browser collection runs at a time |
 | Auth token from email/password | Memory only, provider expiry with safety margin; at most 30 minutes |
 
-OneMap: starts at most twice per second, two concurrent requests, 300 attempts per UTC day. BCRS feed: one per second, one concurrent request, 500 attempts per UTC day. These are hardcoded personal defaults in `network.py`; adjust only after measuring usage and confirming provider limits. Journey submissions have a separate 100/day budget and two active slots. No background islandwide polling runs. Turning returns off also suppresses the frontend machine-directory request.
+OneMap: starts at most twice per second, two concurrent requests, 300 attempts per UTC day. BCRS API calls: one per second, one concurrent request, 500 attempts per UTC day. The website browser shares those SQLite budgets for its XHR/fetch calls; images, fonts and media are blocked, while page/script/style assets load normally. These are personal defaults in `network.py` and `website.py`; adjust only after measuring usage and confirming provider limits. Journey submissions have a separate 100/day budget and two active slots. No background islandwide polling runs. Turning returns off also suppresses the frontend machine-directory request.
 
-Every upstream attempt, including authentication and retries, consumes budget. Each network queue holds at most 30 callers per process. Timeouts are 10 seconds per attempt and at most 22 seconds for a journey. Retry transient network/5xx failures at most twice with jitter. A 429 sets shared `Retry-After` cooldown; repeated throttling increases backoff to five minutes. Never retry 401/403 automatically. Failure never becomes affirmative availability.
+Every HTTP adapter attempt, including authentication and retries, consumes budget. Its queue holds at most 30 callers per process, with 10-second attempts and at most two transient retries with jitter. A 429 sets shared `Retry-After` cooldown; repeated adapter throttling increases backoff to five minutes. The browser intercepts API starts, waits at most 12 seconds for a slot, shares 429 cooldowns, and suppresses denied URLs for 30 seconds. The collector does not add retries of its own. Failure never becomes affirmative availability.
+
+Website collection and geocoding have a 30-second deadline; the planner has 45 seconds for a live journey and the API a 47-second outer deadline. Demo planning remains capped at 20 seconds. A website failure returns the already-computed baseline with an explicit availability error. Browser searches use nearby postal addresses from OneMap reverse geocoding, read up to ten cards at each endpoint, and inspect at most three operating candidates per endpoint. Unknown hours and unusable labels are excluded before geocoding. This bounded endpoint search does not provide islandwide or comprehensive intermediate-stop coverage.
 
 Superseded browser requests are aborted and late responses ignored. Already running server tasks remain bounded by the journey deadline so duplicate callers can share them; server-side disconnect cancellation is a remaining efficiency improvement.
 

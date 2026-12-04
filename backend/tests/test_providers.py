@@ -18,6 +18,18 @@ def test_missing_source_timestamp_is_preserved_as_unknown():
     assert parsed.source == "live"
 
 
+def test_feed_cannot_replace_missing_source_age_with_a_website_check():
+    from bcrsmap.models import fresh
+
+    now = now_ms()
+    raw = machines()[0].model_dump()
+    raw["capacity"].update(source_updated_at=None, basis="website", website_checked_at=now)
+    parsed = parse_machines({"machines": [raw]}, now)[0]
+    assert parsed.capacity.basis == "telemetry"
+    assert parsed.capacity.website_checked_at is None
+    assert not fresh(parsed.capacity, now)
+
+
 def test_duplicate_ids_rejected():
     raw = machines()[0].model_dump()
     with pytest.raises(ProviderError):

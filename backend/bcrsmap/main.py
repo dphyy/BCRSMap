@@ -19,6 +19,7 @@ from .network import Network
 from .planner import plan
 from .providers import Machines, OneMap
 from .storage import Store
+from .website import WebsiteMachines
 
 
 def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTransport | None = None):
@@ -37,6 +38,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             app.state.network = Network(store, client)
             app.state.maps = OneMap(settings, app.state.network)
             app.state.machines = Machines(settings, store, app.state.network)
+            app.state.website = WebsiteMachines(store, app.state.maps)
             app.state.inflight = {}
             yield
         store.close()
@@ -99,7 +101,8 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def config():
         return {
             "routingReady": settings.routing_ready,
-            "machinesReady": bool(settings.feed_url),
+            "machinesReady": settings.machine_source == "website" or bool(settings.feed_url),
+            "machineSource": settings.machine_source,
             "backend": "Python / FastAPI",
             "places": [p.model_dump() for p in demo.PLACES],
         }
@@ -120,7 +123,13 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
     async def machine_directory(source: str = "demo"):
         if source not in {"demo", "live"}:
             raise ProviderError("invalid_request", "Choose live or demo mode.")
-        machines = demo.machines() if source == "demo" else await app.state.machines.get()
+        machines = (
+            demo.machines()
+            if source == "demo"
+            else []
+            if settings.machine_source == "website"
+            else await app.state.machines.get()
+        )
         return [m.model_dump(by_alias=True) for m in machines]
 
     @app.post("/api/plan")
@@ -140,7 +149,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             raise ProviderError(
                 "busy", "A few journeys are already being planned. Please wait a moment."
             )
-        lease = now_ms() + 25000 + secrets.randbelow(1000) / 1000
+        lease = now_ms() + 50000 + secrets.randbelow(1000) / 1000
         if not app.state.store.acquire("journey", 500, 2, 100, now_ms(), lease):
             raise ProviderError("busy", "Please wait a moment before starting another journey.")
 
@@ -148,12 +157,14 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             router = demo.route if payload.source == "demo" else app.state.maps.route
 
             async def directory():
-                return (
-                    demo.machines() if payload.source == "demo" else await app.state.machines.get()
-                )
+                if payload.source == "demo":
+                    return demo.machines()
+                if settings.machine_source == "website":
+                    return await app.state.website.get([payload.origin, payload.destination])
+                return await app.state.machines.get()
 
             try:
-                async with asyncio.timeout(22):
+                async with asyncio.timeout(47):
                     return await plan(payload, router, directory)
             except TimeoutError as exc:
                 raise ProviderError(

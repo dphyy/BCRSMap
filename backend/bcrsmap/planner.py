@@ -54,7 +54,7 @@ async def plan(
     request: PlanRequest, router: Route, directory: Callable[[], Awaitable[list[Machine]]]
 ) -> Plan:
     departure = request.departure or now_ms()
-    deadline = now_ms() + 20000
+    deadline = now_ms() + (45000 if request.source == "live" else 20000)
     baseline = await router(request.origin, request.destination, request.mode, departure, deadline)
     if baseline.source != request.source or not allowed(baseline, request.mode):
         raise ProviderError(
@@ -82,6 +82,7 @@ async def plan(
     try:
         machines = await directory()
     except ProviderError as exc:
+        output.availability_error = True
         output.notices.append(exc.message)
         return output
     if any(m.source != request.source for m in machines):
@@ -89,6 +90,11 @@ async def plan(
             "invalid_response", "Machine data source does not match the journey source."
         )
     output.machines = machines
+    if any(m.capacity.basis == "website" for m in machines):
+        output.notices.append(
+            "Website labels are checked during collection; the operator's underlying update time is unknown. "
+            "In Operation is treated as accepting containers. Locations are address estimates; follow access notes and signs."
+        )
     rejected: Counter = Counter()
     candidates = []
     for machine in machines:

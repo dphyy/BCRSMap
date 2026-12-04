@@ -12,6 +12,7 @@ Planning baseline: 5 December 2026. Distinguish proposed design choices from ver
 | One return stop, before/after transit in MVP | Useful trips with fewer timing/topology risks | Basic itinerary validation is dependable |
 | Deterministic scoring | Recommendations can explain added time and inconvenience | Personal pilot suggests better explicit weights |
 | Request-driven availability | Personal demand does not justify islandwide polling | Measured usage establishes another need |
+| Public website labels for the local prototype | Owner explicitly defined In Operation / Filling Fast / Bin Full; the finder works through normal browser access | A supported feed with original source timestamps becomes available |
 | Latest observations before history | Availability decisions need current state | Reliability analysis has a specific use case |
 | Small provider adapters | Endpoint/schema changes should not affect UI and scoring | Proven integration needs justify more complexity |
 | Single persistent local backend initially | Simplifies a genuinely shared request limiter | Hosting requires distributed execution |
@@ -22,7 +23,7 @@ Planning baseline: 5 December 2026. Distinguish proposed design choices from ver
 - [BCRSTracking configuration](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/config/config.go) was inspected during planning: defaults were 8 requests/second, burst 16, eight workers, 15-minute directory polling and five-minute bin polling. These are author choices, not BCRS-approved limits.
 - Its [HTTP client](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/client/bcrs_client.go) uses a shared token bucket for outbound attempts and token acquisition. The inspected implementation did not honour `Retry-After` and retried `403` responses. Re-inspect at a pinned commit before adopting code.
 - Its [poller](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/poller/poller.go) obtains operating state through locations and polls bins for all known non-deleted machines. An on-demand scheduler is a planned change, not an existing configuration option.
-- A direct retrieval of the official map application during earlier investigation returned `403`. A working live BCRS API integration has not been demonstrated for this project. Older endpoint references may be obsolete.
+- Direct HTTP retrieval of the official map application and old API prefixes returned `403`. Normal browser access subsequently worked, including automated collection through the local app. A supported live BCRS API remains unverified; the prototype uses rendered website labels instead.
 - [OneMap routing documentation](https://www.onemap.gov.sg/apidocs/routing) describes walking/public transport and transit/bus/rail modes. Authenticated routing and mode mapping were verified; current account quotas still require confirmation.
 - OneMap published quota guidance varies by document/date; confirm the effective limit for the account. The app's proposed 2 requests/second is independent of the provider ceiling. [Workshop material](https://www.onemap.gov.sg/apidocs/static/media/OneMap_API_Workshop_Demo_260825.6522ddef4affd370a81a.pdf).
 - Google transit routes [do not accept intermediate waypoints](https://developers.google.com/maps/documentation/routes/transit-route); combining separately timed segments would still be needed. Google also has [provider-specific caching and display rules](https://developers.google.com/maps/documentation/routes/policies) and [request/element billing](https://developers.google.com/maps/documentation/routes/usage-and-billing).
@@ -34,7 +35,7 @@ External links can change. The feasibility report should record the actual commi
 
 | Risk | Response |
 | --- | --- |
-| Machine feed is unavailable or restricted | Treat as a live-MVP blocker; use official contact route and clearly marked mock data for independent UI work |
+| Machine feed is unavailable or restricted | Use the verified public website path while available; report failures and keep the ordinary route, without substituting demo status |
 | Recent fetch contains stale telemetry | Track source time separately and do not reset observation age |
 | Machine fills after planning | Show uncertainty, refresh before departure, provide fallback; no availability guarantee |
 | Map pin masks inaccessible entrance | Validate walking route/access notes and test real journeys |
@@ -56,4 +57,4 @@ No answers are needed to commit this planning baseline. Resolve the following at
 
 ## Implementation update
 
-The owner subsequently authorized implementation, milestone commits and pushes. The local Python prototype is implemented. OneMap credentials are configured; BCRS access and the physical pilot remain unresolved. No subscriptions were purchased and no messages were sent to the operator. The earlier Workers/D1 scaffold is superseded by FastAPI/SQLite. See BUILD_PLAN.md for the current milestone status.
+The owner subsequently authorized implementation, milestone commits and pushes. The local Python prototype is implemented. OneMap credentials are configured and website-backed return routing is verified. The owner accepted In Operation as accepting containers, Filling Fast as unsuitable and Bin Full as full. This replaces the earlier assumption that original telemetry timestamps were mandatory for every data source: website check time is shown separately, and underlying age stays unknown. Original timestamps are still mandatory for telemetry feeds. Exact entrances, broad automation/reuse permissions and the physical pilot remain unresolved. No subscriptions were purchased and no messages were sent to the operator. The earlier Workers/D1 scaffold is superseded by FastAPI/SQLite. See BUILD_PLAN.md for the current milestone status.

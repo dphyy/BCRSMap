@@ -59,6 +59,7 @@ async def test_feed_outage_returns_baseline_with_explanation():
     result = await plan(request(), demo.route, unavailable)
     assert result.baseline.legs and not result.options
     assert "Feed unavailable" in result.notices
+    assert result.availability_error
 
 
 async def test_live_and_demo_data_cannot_mix():

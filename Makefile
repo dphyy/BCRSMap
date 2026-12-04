@@ -1,7 +1,9 @@
-.PHONY: install build run check
+.PHONY: install browsers build run check
 install:
 	uv sync --locked
 	npm --prefix web ci
+browsers:
+	PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/data/local/browsers" uv run playwright install chromium
 build:
 	npm --prefix web run build
 run: build

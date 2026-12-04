@@ -264,6 +264,7 @@ function App() {
     [config, setConfig] = useState({
       routingReady: false,
       machinesReady: false,
+      machineSource: "feed",
     }),
     [excluded, setExcluded] = useState<string[]>([]);
   useEffect(() => {
@@ -499,7 +500,9 @@ function App() {
         {source === "demo"
           ? "Demo availability"
           : o.machine && isFresh(o.machine, clock) && online
-            ? "Reported available"
+            ? o.machine.capacity.basis === "website"
+              ? "Website reports In Operation"
+              : "Reported available"
             : "Status needs refreshing"}
         <ChevronRight size={16} />
       </div>
@@ -553,7 +556,9 @@ function App() {
             : !config.routingReady
               ? "Live routing needs OneMap credentials. Try the demo while you set up the backend."
               : config.machinesReady
-                ? "Live OneMap routes and configured machine feed. Availability may change before arrival."
+                ? config.machineSource === "website"
+                  ? "Live OneMap routes · machine statuses checked on the Return Right website when you plan."
+                  : "Live OneMap routes and configured machine feed. Availability may change before arrival."
                 : "Live OneMap routes are connected. BCRS availability is not connected yet; return recommendations are unavailable."}
         </span>
         {!online && (
@@ -783,11 +788,17 @@ function App() {
                 {returns && !plan.options.length && (
                   <div className="empty-state">
                     <Recycle size={26} />
-                    <h3>No suitable return stop</h3>
+                    <h3>
+                      {plan.availabilityError
+                        ? "Availability could not be checked"
+                        : "No suitable return stop"}
+                    </h3>
                     <p>
-                      {source === "live" && !config.machinesReady
-                        ? "Your ordinary route is below. A verified machine-status feed is needed before we can recommend a return."
-                        : "No available machine fits these preferences. Try more extra time or allow a stopover."}
+                      {plan.availabilityError
+                        ? "Your ordinary route is below. Try refreshing when the machine-status source is available."
+                        : source === "live" && !config.machinesReady
+                          ? "Your ordinary route is below. A verified machine-status feed is needed before we can recommend a return."
+                          : "No available machine fits these preferences. Try more extra time or allow a stopover."}
                     </p>
                   </div>
                 )}
@@ -978,13 +989,15 @@ function App() {
                       {source === "demo"
                         ? "Illustrative availability"
                         : selectedFresh && online
-                          ? "Reported available"
+                          ? selected.machine.capacity.basis === "website"
+                            ? "Website reports In Operation"
+                            : "Reported available"
                           : "Refresh before you go"}
                     </strong>
                     <p>
                       {source === "demo"
                         ? "This is a sample return point."
-                        : `Checked ${Math.max(0, Math.floor((clock - selected.machine.capacity.fetchedAt) / 60000))} min ago. Capacity may change.`}
+                        : `Checked ${Math.max(0, Math.floor((clock - selected.machine.capacity.fetchedAt) / 60000))} min ago. Capacity may change.${selected.machine.capacity.basis === "website" ? " Source update time is not provided." : ""}`}
                     </p>
                   </div>
                 </div>
@@ -1087,24 +1100,33 @@ function App() {
               </span>
               <h3>{machineDetail.name}</h3>
               <p>{machineDetail.address}</p>
-              <div
-                className={`capacity-bar ${machineDetail.capacity.status !== "available" ? "full" : ""}`}
-              >
-                <i
-                  style={{
-                    width: `${machineDetail.capacity.fillPercent || 0}%`,
-                  }}
-                />
-              </div>
+              {machineDetail.capacity.fillPercent != null && (
+                <div
+                  className={`capacity-bar ${machineDetail.capacity.status !== "available" ? "full" : ""}`}
+                >
+                  <i
+                    style={{
+                      width: `${machineDetail.capacity.fillPercent || 0}%`,
+                    }}
+                  />
+                </div>
+              )}
               <strong>
                 {isFresh(machineDetail, clock) && online
-                  ? machineDetail.capacity.status.replaceAll("_", " ")
+                  ? machineDetail.statusLabel ||
+                    machineDetail.capacity.status.replaceAll("_", " ")
                   : "Status needs refreshing"}
                 {machineDetail.capacity.fillPercent != null
                   ? ` · last reported ${machineDetail.capacity.fillPercent}% full`
                   : ""}
               </strong>
               <p>{machineDetail.access}</p>
+              {machineDetail.locationBasis === "address" && (
+                <p>
+                  Address-based map position; follow the access notes to locate
+                  the machine.
+                </p>
+              )}
               <a
                 href="https://returnright.sg/p/find-my-nearest-rvm"
                 target="_blank"
@@ -1183,8 +1205,10 @@ function App() {
                 <h3>Demo and live stay separate</h3>
                 <p>
                   Demo routes and machines are synthetic. Live routes use
-                  OneMap. Live return recommendations need a configured,
-                  verified machine feed.
+                  OneMap. Website mode reads the official finder’s labels. In
+                  Operation means accepting containers; Filling Fast and Bin
+                  Full are excluded. Website check time is shown separately from
+                  unknown underlying update time.
                 </p>
               </section>
             </div>

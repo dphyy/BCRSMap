@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
@@ -202,6 +203,27 @@ class OneMap:
                 "invalid_response", "Address search returned an unexpected response."
             ) from exc
 
+    async def nearby_postal(self, point: Point) -> str:
+        deadline = now_ms() + 20000
+        token = await self.token(deadline)
+        raw = await self.network.json(
+            "onemap",
+            "https://www.onemap.gov.sg/api/public/revgeocode",
+            deadline,
+            params={"location": f"{point.lat},{point.lng}", "buffer": "500", "addressType": "All"},
+            headers={"Authorization": token},
+        )
+        try:
+            for address in raw["GeocodeInfo"]:
+                postal = str(address.get("POSTALCODE", ""))
+                if re.fullmatch(r"\d{6}", postal):
+                    return postal
+        except (TypeError, KeyError):
+            pass
+        raise ProviderError(
+            "no_route", "No nearby postal address was found for the machine search."
+        )
+
 
 class MachineFeed(BaseModel):
     machines: list[Machine] = Field(max_length=5000)
@@ -220,8 +242,12 @@ def parse_machines(raw: dict, fetched_at: int) -> list[Machine]:
             raise ProviderError("invalid_response", "Duplicate machine identifiers in the feed.")
         ids.add(machine.id)
         machine.source = "live"
-        machine.operating.fetched_at = fetched_at
-        machine.capacity.fetched_at = fetched_at
+        # Only the rendered-website collector may attest to a website check.
+        # A configured telemetry feed still requires its original source age.
+        for observation in (machine.operating, machine.capacity):
+            observation.fetched_at = fetched_at
+            observation.basis = "telemetry"
+            observation.website_checked_at = None
     return feed.machines
 
 

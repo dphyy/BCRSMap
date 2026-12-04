@@ -31,6 +31,8 @@ class Observation(Model):
     fill_percent: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     source_updated_at: int | None = None
     fetched_at: int = 0
+    basis: Literal["telemetry", "website"] = "telemetry"
+    website_checked_at: int | None = None
 
 
 class Hours(Model):
@@ -46,6 +48,8 @@ class Machine(Point):
     operating: Observation
     capacity: Observation
     source: Source = "live"
+    status_label: str | None = None
+    location_basis: Literal["machine", "address"] = "machine"
 
 
 class Leg(Model):
@@ -98,6 +102,7 @@ class Plan(Model):
     rejected: dict[str, int]
     checked_at: int
     source: Source
+    availability_error: bool = False
 
 
 class ProviderError(Exception):
@@ -140,9 +145,15 @@ def walking(journey: Journey) -> float:
 
 
 def fresh(reading: Observation, now: int) -> bool:
-    return reading.source_updated_at is not None and all(
-        -10000 <= now - value <= 120000 for value in (reading.fetched_at, reading.source_updated_at)
+    checked = (
+        reading.website_checked_at if reading.basis == "website" else reading.source_updated_at
     )
+    if checked is None:
+        return False
+    times = [reading.fetched_at, checked]
+    if reading.source_updated_at is not None:
+        times.append(reading.source_updated_at)
+    return all(-10000 <= now - value <= 120000 for value in times)
 
 
 def open_throughout(machine: Machine, arrival: int, dwell: int) -> bool:

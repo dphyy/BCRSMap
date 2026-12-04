@@ -140,3 +140,22 @@ async def test_repeated_429_increases_shared_backoff():
         with pytest.raises(ProviderError) as exc:
             await Network(store, client).json("bcrs", "https://example.test")
         assert exc.value.retry_after == 120000
+
+
+async def test_cache_expires_at_observation_age_not_slow_loader_completion():
+    store = Store()
+    observed = now_ms() - 90000
+
+    async def loader():
+        return {"checked_at": observed}
+
+    await cached(
+        store,
+        "observations",
+        120000,
+        loader,
+        valid_until=lambda value: value["checked_at"] + 120000,
+    )
+    assert store.get("observations", observed + 119999)
+    assert store.get("observations", observed + 120000) is None
+    store.close()

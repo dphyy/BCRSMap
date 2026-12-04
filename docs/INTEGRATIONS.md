@@ -8,9 +8,28 @@ Five live probes with the owner's token succeeded on 5 December 2026: Orchard to
 
 An expired explicitly supplied token produces an access error. Replace it locally and restart, or configure email/password instead. Do not assume an arbitrary 403 indicates token expiry.
 
-## BCRS
+## Return Right website (default)
 
-The two referenced public API prefixes returned 403 during low-volume checks. No functioning official live feed has been demonstrated. Live mode intentionally returns no machine recommendation until an approved feed is configured. Demo machines are synthetic and strictly separate from live data.
+Set `BCRS_SOURCE=website` (the default), run `make browsers`, and restart Python. Live website collection also needs OneMap credentials for postal lookup, address geocoding and routing. Chromium runs locally and reads the same public finder cards and detail dialogs a person can see. No login, browser challenge bypass or hidden token extraction is used.
+
+Collection happens only when planning a live journey with returns enabled. Up to ten nearby cards are considered per endpoint; at most three operating cards per endpoint have their details checked. A two-minute snapshot cache is keyed by nearby postal searches. Unknown labels/hours are excluded. The resulting candidate set is bounded and may miss other suitable machines.
+
+The owner-defined interpretation is:
+
+| Website label | Recommendation policy |
+| --- | --- |
+| In Operation | Accepting containers; eligible subject to hours, freshness and route constraints |
+| Filling Fast | Avoid; exclude from recommendations |
+| Bin Full | Full; exclude |
+| Anything else | Unknown; exclude |
+
+A website check timestamp is not the operator's telemetry update time. The latter stays unknown. No numeric capacity is inferred. Machine positions are estimates from the published postal address, so entrances and pedestrian access still need physical validation. The app does not verify specific container eligibility or material compartments.
+
+If the browser is missing, the finder changes or access fails, the ordinary route remains available with an explicit status-check failure. Check `make browsers` and whether the official finder loads normally; do not work around an access challenge. The old direct API prefixes returned 403, while ordinary browser access succeeded. This website integration is not an officially supported third-party API, and broad reuse/hosting permissions remain unverified.
+
+## Optional normalized BCRS feed
+
+Set `BCRS_SOURCE=feed` to select this adapter. Demo machines remain synthetic and strictly separate from live data.
 
 `BCRS_FEED_URL` accepts an operator-approved HTTPS feed normalized to the following schema. `BCRS_FEED_TOKEN` optionally adds bearer authorization. This adapter contract is implemented; it is not a claim that BCRS offers this exact API.
 

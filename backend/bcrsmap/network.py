@@ -4,7 +4,7 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -126,7 +126,12 @@ class Network:
 
 
 async def cached(
-    store: Store, key: str, ttl: int, loader: Callable[[], Awaitable], deadline: int | None = None
+    store: Store,
+    key: str,
+    ttl: int,
+    loader: Callable[[], Awaitable],
+    deadline: int | None = None,
+    valid_until: Callable[[Any], int] | None = None,
 ):
     deadline = deadline or now_ms() + 20000
     hit = store.get(key)
@@ -146,7 +151,10 @@ async def cached(
                 if failure:
                     raise ProviderError(failure["code"], failure["message"])
                 value = await loader()
-                store.set(key, value, now_ms() + ttl)
+                expires = now_ms() + ttl
+                if valid_until is not None:
+                    expires = min(expires, valid_until(value))
+                store.set(key, value, expires)
                 return value
             except ProviderError as exc:
                 store.set(

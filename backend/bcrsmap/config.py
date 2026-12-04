@@ -14,6 +14,7 @@ class Settings:
     password: str = ""
     feed_url: str = ""
     feed_token: str = ""
+    machine_source: str = "feed"
     db_path: str = str(ROOT / "data/local/bcrsmap.sqlite")
 
     @classmethod
@@ -25,6 +26,7 @@ class Settings:
             password=os.getenv("ONEMAP_PASSWORD", ""),
             feed_url=os.getenv("BCRS_FEED_URL", ""),
             feed_token=os.getenv("BCRS_FEED_TOKEN", ""),
+            machine_source=os.getenv("BCRS_SOURCE", "website"),
             db_path=os.getenv("BCRSMAP_DB", str(ROOT / "data/local/bcrsmap.sqlite")),
         )
 
