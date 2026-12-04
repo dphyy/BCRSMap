@@ -997,13 +997,19 @@ function App() {
                     <p>
                       {source === "demo"
                         ? "This is a sample return point."
-                        : `Checked ${Math.max(0, Math.floor((clock - selected.machine.capacity.fetchedAt) / 60000))} min ago. Capacity may change.${selected.machine.capacity.basis === "website" ? " Source update time is not provided." : ""}`}
+                        : `Checked ${Math.max(0, Math.floor((clock - selected.machine.capacity.fetchedAt) / 60000))} min ago. Refresh before you leave.`}
                     </p>
                   </div>
                 </div>
               )}
               <ol className="timeline">
                 {selected.legs.map((leg, i) => {
+                  if (
+                    leg.mode === "WALK" &&
+                    leg.distance === 0 &&
+                    leg.arrival === leg.departure
+                  )
+                    return null;
                   const Icon = legIcon(leg.mode);
                   const previous = i
                     ? selected.legs[i - 1].arrival
@@ -1207,8 +1213,9 @@ function App() {
                   Demo routes and machines are synthetic. Live routes use
                   OneMap. Website mode reads the official finder’s labels. In
                   Operation means accepting containers; Filling Fast and Bin
-                  Full are excluded. Website check time is shown separately from
-                  unknown underlying update time.
+                  Full are excluded. The latest website label is used as the
+                  current status, with its check time shown. Cached labels
+                  expire after two minutes.
                 </p>
               </section>
             </div>

@@ -11,7 +11,7 @@ A personal Singapore journey planner with a **Python backend**. Compare an ordin
 - Shared provider rate limits, retry cooldowns, request budgets and machine caching.
 - Responsive web interface, map pins, keyboard search and installable app shell.
 
-**Website labels drive live availability:** “In Operation” is eligible; “Filling Fast” and “Bin Full” are excluded. The app reads rendered public cards in a local Chromium browser, checks access hours, and geocodes their published addresses. It shows website check time; the operator’s underlying update time and exact capacity are unknown. Pins are address estimates. If collection fails, the ordinary route remains available with an explanation. Demo machines are imaginary. An optional normalized feed is also supported; see [provider setup](docs/INTEGRATIONS.md).
+**Website labels drive live availability:** “In Operation” is eligible; “Filling Fast” and “Bin Full” are excluded. The app reads rendered public cards in a local Chromium browser, checks access hours, and geocodes their published addresses. It shows website check time; the latest displayed label is treated as current, without inferring an exact capacity percentage. Pins are address estimates. If collection fails, the ordinary route remains available with an explanation. Demo machines are imaginary. An optional normalized feed is also supported; see [provider setup](docs/INTEGRATIONS.md).
 
 ## Run locally
 

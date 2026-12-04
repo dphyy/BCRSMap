@@ -21,7 +21,7 @@ The Python Playwright collector reads visible cards and detail dialogs through a
 - Return journey via the UTown Level 1 main-walkway machine: about 13 minutes, including the configured three-minute return allowance, with no extra boarding.
 - Status: Website reports In Operation; website check age shown; operator update time explicitly unknown.
 
-Opening the itinerary and refreshing the journey both worked. This verifies a real provider-backed software flow, not a physical return attempt. A timestamped comparison of three collected machine records and real transit return journeys remain broader validation follow-ups; no such comparison is claimed complete here.
+Opening the itinerary and refreshing the journey both worked. This verifies a real provider-backed software flow, not a physical return attempt. Three earlier collected records were subsequently compared against official cards and detail dialogs; see VALIDATION.md for names, times and the limits of that comparison. Real transit return journeys remain a broader validation follow-up.
 
 ## Historical direct-API failures
 

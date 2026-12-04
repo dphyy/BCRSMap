@@ -92,8 +92,8 @@ async def plan(
     output.machines = machines
     if any(m.capacity.basis == "website" for m in machines):
         output.notices.append(
-            "Website labels are checked during collection; the operator's underlying update time is unknown. "
-            "In Operation is treated as accepting containers. Locations are address estimates; follow access notes and signs."
+            "Machine availability follows the latest label checked on Return Right: In Operation means accepting containers. "
+            "Checks cover a limited selection near your endpoints. Locations are address estimates; follow access notes and signs."
         )
     rejected: Counter = Counter()
     candidates = []

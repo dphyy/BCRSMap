@@ -165,3 +165,103 @@ async def test_failed_collection_is_suppressed_without_reusing_available_status(
     collector._collect.assert_awaited_once()
     maps.search.assert_not_awaited()
     store.close()
+
+
+async def test_unrelated_browser_requests_do_not_consume_provider_slots():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines
+
+    store = Store()
+    collector = WebsiteMachines(store, None)
+    route = SimpleNamespace(
+        request=SimpleNamespace(resource_type="fetch", url="https://analytics.example/events"),
+        abort=AsyncMock(),
+        continue_=AsyncMock(),
+    )
+    await collector._guard(route)
+    route.abort.assert_awaited_once()
+    route.continue_.assert_not_awaited()
+    assert not store.state("bcrs")
+    assert not collector.pending
+    store.close()
+
+
+async def test_nearby_endpoints_share_one_machine_search():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines
+
+    maps = AsyncMock()
+    maps.nearby_postal.return_value = "123456"
+    store = Store()
+    collector = WebsiteMachines(store, maps)
+    collector._collect = AsyncMock(return_value=[])
+    nearby = PLACES[0].model_copy(update={"lat": PLACES[0].lat + 0.001})
+    assert await collector.get([PLACES[0], nearby]) == []
+    maps.nearby_postal.assert_awaited_once_with(PLACES[0])
+    collector._collect.assert_awaited_once_with(["123456"])
+    store.close()
+
+
+async def test_later_search_failure_preserves_only_completed_current_cards(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from bcrsmap import website
+    from bcrsmap.models import ProviderError
+    from bcrsmap.storage import Store
+
+    record = {
+        "name": "Current machine",
+        "address": "Address 123456",
+        "status": "In Operation",
+        "text": "Current machine In Operation",
+    }
+    items = AsyncMock()
+    items.evaluate_all.return_value = [record]
+    dialog = AsyncMock()
+    dialog.inner_text.return_value = "Opening Hours: Mon - Sun: 24 Hrs Distance: 0.1 km"
+    badge = AsyncMock()
+    badge.inner_text.return_value = "In Operation"
+    dialog.locator = Mock(return_value=badge)
+    dialog.get_by_role = Mock(return_value=AsyncMock())
+    search = AsyncMock()
+    frame = Mock()
+    frame.locator.return_value = items
+    frame.get_by_role.side_effect = lambda role, **kwargs: {
+        "textbox": search,
+        "dialog": dialog,
+    }.get(role, AsyncMock())
+    no_address = AsyncMock()
+    no_address.count.return_value = 0
+    frame.get_by_text.return_value = no_address
+    page = AsyncMock()
+    page.goto.return_value = SimpleNamespace(status=200)
+    page.frame_locator = Mock(return_value=frame)
+    context = AsyncMock()
+    context.on = Mock()
+    context.new_page.side_effect = [page, ProviderError("unavailable", "Second search failed")]
+    browser = AsyncMock()
+    browser.new_context.return_value = context
+    runtime = AsyncMock()
+    runtime.__aenter__.return_value = SimpleNamespace(
+        chromium=SimpleNamespace(launch=AsyncMock(return_value=browser))
+    )
+    monkeypatch.setattr(website, "async_playwright", lambda: runtime)
+    monkeypatch.setattr(website, "expect", lambda _: SimpleNamespace(to_be_enabled=AsyncMock()))
+    store = Store()
+    collector = website.WebsiteMachines(store, None)
+    started = now_ms()
+    cards = await collector._collect(["123456", "654321"])
+    assert len(cards) == 1
+    assert cards[0]["name"] == "Current machine"
+    assert cards[0]["checked_at"] >= started
+    assert cards[0]["hours"] == "Mon - Sun: 24 Hrs"
+    page.close.assert_awaited_once()
+    browser.close.assert_awaited_once()
+    assert store.claim("website-browser", "next", now_ms() + 1000, now_ms())
+    store.close()

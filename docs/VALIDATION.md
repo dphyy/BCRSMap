@@ -4,11 +4,12 @@ Local checks on 5 December 2026. These results do not establish actual machine a
 
 ## Automated
 
-- All 63 Python rule/provider/planner/API tests pass, using synthetic fixtures and HTTPX mock transports.
+- All 66 Python rule/provider/planner/API tests pass, using synthetic fixtures and HTTPX mock transports.
 - SQLite tests verify request coordination across two database connections, concurrency slots, budgets, shared cooldown and cache-miss deduplication.
 - Retry tests cover no 403 retry, 429 cooldown, escalating backoff, attempt accounting and malformed JSON.
 - Partial-feed tests preserve known metadata without treating missing observations as current availability. Failed refreshes retain metadata and do not renew status.
 - Routing tests cover pedestrian barriers, opening after departure, closing during the return, all modes, return-off behaviour, dwell/onward timing, extra-time limits, excluded-machine fallback, stale operating status, source isolation, and optional rail versus bus stopovers.
+- Additional collector tests verify that nearby endpoints share a search, unrelated requests cannot consume provider slots, and a later search failure preserves only completed current cards.
 - Website tests cover the three owner-defined labels, unknown labels/hours, daily hours parsing, source/check-time separation, cached-card age, failed collection suppression, request-slot release and shared 429 cooldown. A telemetry feed cannot use website provenance to bypass source-age checks.
 - Ruff lint/format and frontend TypeScript, ESLint, Prettier and production build pass.
 
@@ -23,11 +24,25 @@ Local checks on 5 December 2026. These results do not establish actual machine a
 - Desktop and 390-pixel mobile layouts were inspected; the mobile document had no horizontal overflow.
 - Map tiles and route geometry rendered. No browser-console error appeared in the inspected session.
 
-GitHub Actions passed for the preceding milestone `343fe42`: [workflow result](https://github.com/dphyy/BCRSMap/actions/runs/47382610922). The website milestone uses the same workflow; inspect the repository Actions page for its result.
+GitHub Actions passed for the preceding milestone `343fe42`: [workflow result](https://github.com/dphyy/BCRSMap/actions/runs/47382610922). Website milestone `f584f13` also [passed CI](https://github.com/dphyy/BCRSMap/actions/runs/47389549495).
+
+## Official finder comparison
+
+At approximately 01:43–01:46 Singapore time on 5 December, three finder cards/detail dialogs were compared against the earlier 01:28 collected snapshot. Names, addresses, operating labels and hours matched:
+
+| Machine | Postal code | Label | Published daily hours |
+| --- | --- | --- | --- |
+| NUS UTown Level 1 main walkway | 138600 | In Operation | 24 hours |
+| Sheng Siong Blk 420A Clementi Ave 1 | 121420 | In Operation | 24 hours |
+| Singapore Polytechnic T11A | 139651 | In Operation | 08:00–23:00 |
+
+This is a comparison at separate times, not proof of telemetry age or physical availability. Cold Storage West Coast Plaza changed from the earlier collected In Operation label to Filling Fast in the later browser view, reinforcing the need to expire cached labels. Full and Filling Fast labels were also visible on other official cards; rule tests exclude them.
+
+Later collector attempts hit search timeouts. The app retained the ten-minute ordinary route and showed an explicit availability-check failure. The collector now isolates provider requests, allows a longer initial search within the existing outer deadline, shares overlapping endpoint searches and preserves completed current cards when a later search stalls. At approximately 01:48, the revised collector again returned the live 13-minute UTown return journey (+3 minutes versus the ordinary route). Website latency remains an external dependency. The UI now treats the latest label as current and shows check age without requiring a separate operator timestamp; zero-duration, zero-distance walking connectors are omitted from the itinerary.
 
 ## Remaining release checks
 
-- Extend live verification to a timestamped comparison of at least three collected machines and real transit return journeys. A supported feed with original source age and material-specific capacity remains preferable if available; website labels do not expose those fields.
+- Extend live verification to real transit return journeys and repeated checks at different times. A supported feed with original source age and material-specific capacity remains preferable if available; website labels do not expose those fields.
 - Complete the ten-trip personal pilot and real return attempts from BUILD_PLAN.md. No physical journey has been performed by this agent.
 - Validate actual station exits, pedestrian barriers, transfer behaviour and fare implications before relying on intermediate stopovers.
 - Confirm effective OneMap account quotas and storage rights. Persistent address/route caching remains disabled.

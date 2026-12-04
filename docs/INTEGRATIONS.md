@@ -23,7 +23,7 @@ The owner-defined interpretation is:
 | Bin Full | Full; exclude |
 | Anything else | Unknown; exclude |
 
-A website check timestamp is not the operator's telemetry update time. The latter stays unknown. No numeric capacity is inferred. Machine positions are estimates from the published postal address, so entrances and pedestrian access still need physical validation. The app does not verify specific container eligibility or material compartments.
+Per the owner’s explicit policy, the latest label shown by the finder is treated as current status. We record when it was checked; no separate telemetry timestamp is required. The website does not expose an original operator timestamp, so that technical field stays null. No numeric capacity is inferred. Machine positions are estimates from the published postal address, so entrances and pedestrian access still need physical validation. The app does not verify specific container eligibility or material compartments.
 
 If the browser is missing, the finder changes or access fails, the ordinary route remains available with an explicit status-check failure. Check `make browsers` and whether the official finder loads normally; do not work around an access challenge. The old direct API prefixes returned 403, while ordinary browser access succeeded. This website integration is not an officially supported third-party API, and broad reuse/hosting permissions remain unverified.
 
