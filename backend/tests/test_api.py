@@ -57,3 +57,27 @@ def test_live_machine_feed_is_never_substituted_with_demo(tmp_path):
         response = client.get("/api/machines?source=live")
         assert response.status_code == 503
         assert "demo-" not in response.text
+
+
+def test_live_search_authenticates_without_disclosing_token(tmp_path):
+    def provider(request):
+        assert request.headers["Authorization"] == "PRIVATE_TOKEN"
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"LATITUDE": "1.30398", "LONGITUDE": "103.83224", "SEARCHVAL": "ORCHARD MRT"}
+                ]
+            },
+        )
+
+    app = create_app(
+        Settings(token="PRIVATE_TOKEN", db_path=str(tmp_path / "test.sqlite")),
+        httpx.MockTransport(provider),
+    )
+    with TestClient(app) as client:
+        result = client.get("/api/search?q=Orchard&source=live")
+        assert result.status_code == 200
+        assert result.json()[0]["name"] == "ORCHARD MRT"
+        assert "PRIVATE_TOKEN" not in result.text
+        assert app.state.store.state("onemap")["count"] == 1

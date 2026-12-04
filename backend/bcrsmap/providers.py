@@ -181,10 +181,14 @@ class OneMap:
         return parse_route(raw, origin, destination, mode, departure)
 
     async def search(self, query: str) -> list[Point]:
+        deadline = now_ms() + 20000
+        token = await self.token(deadline)
         raw = await self.network.json(
             "onemap",
             "https://www.onemap.gov.sg/api/common/elastic/search",
+            deadline,
             params={"searchVal": query, "returnGeom": "Y", "getAddrDetails": "Y", "pageNum": "1"},
+            headers={"Authorization": token},
         )
         try:
             return [
