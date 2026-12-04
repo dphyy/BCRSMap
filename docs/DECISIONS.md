@@ -1,0 +1,58 @@
+# Decisions, evidence and open questions
+
+Planning baseline: 5 December 2026. Distinguish proposed design choices from verified provider capabilities. Update this document as M0 supplies reproducible evidence.
+
+## Proposed decisions
+
+| Decision | Rationale | Revisit when |
+| --- | --- | --- |
+| Mobile website first | Map selection and comparison suit the core task | Native navigation/background requirements emerge |
+| OneMap first provider candidate | Singapore-focused search and transit modes | Pilot routing quality or access is inadequate |
+| One return stop, before/after transit in MVP | Useful trips with fewer timing/topology risks | Basic itinerary validation is dependable |
+| Deterministic scoring | Recommendations can explain added time and inconvenience | Personal pilot suggests better explicit weights |
+| Request-driven availability | Personal demand does not justify islandwide polling | Measured usage establishes another need |
+| Latest observations before history | Availability decisions need current state | Reliability analysis has a specific use case |
+| Small provider adapters | Endpoint/schema changes should not affect UI and scoring | Proven integration needs justify more complexity |
+| Single persistent local backend initially | Simplifies a genuinely shared request limiter | Hosting requires distributed execution |
+
+## Evidence and limitations
+
+- The official [Return Right machine finder](https://returnright.sg/p/find-my-nearest-rvm) is the consumer reference. Its existence does not establish an officially supported third-party feed.
+- [BCRSTracking configuration](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/config/config.go) was inspected during planning: defaults were 8 requests/second, burst 16, eight workers, 15-minute directory polling and five-minute bin polling. These are author choices, not BCRS-approved limits.
+- Its [HTTP client](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/client/bcrs_client.go) uses a shared token bucket for outbound attempts and token acquisition. The inspected implementation did not honour `Retry-After` and retried `403` responses. Re-inspect at a pinned commit before adopting code.
+- Its [poller](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/poller/poller.go) obtains operating state through locations and polls bins for all known non-deleted machines. An on-demand scheduler is a planned change, not an existing configuration option.
+- A direct retrieval of the official map application during earlier investigation returned `403`. A working live BCRS API integration has not been demonstrated for this project. Older endpoint references may be obsolete.
+- [OneMap routing documentation](https://www.onemap.gov.sg/apidocs/routing) describes walking/public transport and transit/bus/rail modes. Actual account access, mode fidelity, response timing and quotas need M0 validation.
+- OneMap published quota guidance varies by document/date; confirm the effective limit for the account. The app's proposed 2 requests/second is independent of the provider ceiling. [Workshop material](https://www.onemap.gov.sg/apidocs/static/media/OneMap_API_Workshop_Demo_260825.6522ddef4affd370a81a.pdf).
+- Google transit routes [do not accept intermediate waypoints](https://developers.google.com/maps/documentation/routes/transit-route); combining separately timed segments would still be needed. Google also has [provider-specific caching and display rules](https://developers.google.com/maps/documentation/routes/policies) and [request/element billing](https://developers.google.com/maps/documentation/routes/usage-and-billing).
+- Do not assume public live train arrivals are available. [MOT's published response](https://www.mot.gov.sg/news-resources/newsroom/proposal-to-publish-real-time-train-arrival-data-on-lta-datamall/) says LTA does not provide them online. Validate present provider coverage and label estimates accurately.
+
+External links can change. The feasibility report should record the actual commit/date, source semantics and sanitized observations used for implementation. Preserve license notices for any adopted code; do not infer data-reuse permission from a repository's software license.
+
+## Risks and responses
+
+| Risk | Response |
+| --- | --- |
+| Machine feed is unavailable or restricted | Treat as a live-MVP blocker; use official contact route and clearly marked mock data for independent UI work |
+| Recent fetch contains stale telemetry | Track source time separately and do not reset observation age |
+| Machine fills after planning | Show uncertainty, refresh before departure, provide fallback; no availability guarantee |
+| Map pin masks inaccessible entrance | Validate walking route/access notes and test real journeys |
+| Directory and bin state disagree | Treat eligibility conservatively and retain independent timestamps |
+| Slow or rate-limited providers | Bound queues/deadlines, return partial results honestly, share cooldowns |
+| Deployment multiplies limiters | Use a central worker or shared atomic limiter before multiple instances |
+| Full tracker adds operational overhead | Reuse client ideas selectively; omit ClickHouse/Grafana/Kubernetes from initial MVP |
+| Unknown hours or material support | Disclose uncertainty and exclude from confident recommendations until verified |
+
+## Questions to resolve
+
+No answers are needed to commit this planning baseline. Resolve the following at the indicated milestone:
+
+1. **Before live integration (M0):** What BCRS access method, usage conditions and update cadence are actually available? Can operating state, capacity and hours be verified?
+2. **Before live integration (M0):** Which OneMap account/credentials and current limits will be used? Keep secrets out of chat and Git; configure them locally or through the deployment secret store.
+3. **Before route calibration (M3):** What three journeys should guide testing, and is 10 minutes an acceptable default added-time ceiling? Exact home/work coordinates do not belong in the repository.
+4. **Before route calibration (M3):** Should rail-only include LRT? Default label is MRT/LRT; strict MRT-only requires validated vehicle classification.
+5. **Before the pilot (M5):** What monthly spending ceiling and private hosting/access method does the owner prefer? Do not purchase subscriptions on the basis of this plan.
+
+## Planning delivery versus implementation
+
+This commit establishes the goal, architecture and build sequence. It does not claim any milestone is implemented or authorize automatic deployment, subscriptions or messages to BCRS. The immediate next engineering task is DATA-01/MAP-01 feasibility, followed by the foundation once provider assumptions are resolved.
