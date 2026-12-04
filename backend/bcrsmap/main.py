@@ -1,0 +1,177 @@
+import asyncio
+import hashlib
+import json
+import secrets
+import ssl
+from contextlib import asynccontextmanager
+
+import httpx
+import truststore
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import demo
+from .config import ROOT, Settings
+from .models import PlanRequest, ProviderError, now_ms
+from .network import Network
+from .planner import plan
+from .providers import Machines, OneMap
+from .storage import Store
+
+
+def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTransport | None = None):
+    settings = settings or Settings.load()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        store = Store(settings.db_path)
+        store.prune()
+        # Use OS certificate roots; TLS verification stays enabled.
+        context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        async with httpx.AsyncClient(
+            verify=context, timeout=10, transport=transport, follow_redirects=False
+        ) as client:
+            app.state.store = store
+            app.state.network = Network(store, client)
+            app.state.maps = OneMap(settings, app.state.network)
+            app.state.machines = Machines(settings, store, app.state.network)
+            app.state.inflight = {}
+            yield
+        store.close()
+
+    app = FastAPI(title="BCRSMap", version="0.1.0", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def request_controls(request: Request, call_next):
+        origin = request.headers.get("origin")
+        # Same-origin UI and localhost development only. No permissive CORS.
+        if origin and origin not in {
+            str(request.base_url).rstrip("/"),
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+        }:
+            return JSONResponse(
+                {"code": "forbidden", "message": "This request must come from BCRSMap."},
+                status_code=403,
+            )
+        try:
+            size = int(request.headers.get("content-length", "0"))
+        except ValueError:
+            return JSONResponse({"message": "Invalid request length."}, status_code=400)
+        if request.method == "POST" and size > 20000:
+            return JSONResponse(
+                {"code": "invalid_request", "message": "Request too large."}, status_code=413
+            )
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
+
+    @app.exception_handler(ProviderError)
+    async def provider_error(_request, exc: ProviderError):
+        status = (
+            429
+            if exc.code in {"rate_limited", "budget", "busy"}
+            else 503
+            if exc.code in {"not_configured", "unavailable", "unauthorized", "deadline"}
+            else 422
+        )
+        return JSONResponse(
+            {"code": exc.code, "message": exc.message, "retryAfter": exc.retry_after},
+            status_code=status,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request, _exc):
+        return JSONResponse(
+            {
+                "code": "invalid_request",
+                "message": "Check your locations and route preferences. Both points must be in Singapore.",
+            },
+            status_code=422,
+        )
+
+    @app.get("/api/config")
+    async def config():
+        return {
+            "routingReady": settings.routing_ready,
+            "machinesReady": bool(settings.feed_url),
+            "backend": "Python / FastAPI",
+            "places": [p.model_dump() for p in demo.PLACES],
+        }
+
+    @app.get("/api/health")
+    async def health():
+        return {"status": "ok", "backend": "python", "version": "0.1.0"}
+
+    @app.get("/api/search")
+    async def search(q: str = Query(min_length=2, max_length=100), source: str = "demo"):
+        if source == "demo":
+            return [p.model_dump() for p in demo.PLACES if q.lower() in p.name.lower()]
+        if source != "live":
+            raise ProviderError("invalid_request", "Choose live or demo mode.")
+        return [p.model_dump() for p in await app.state.maps.search(q)]
+
+    @app.get("/api/machines")
+    async def machine_directory(source: str = "demo"):
+        if source not in {"demo", "live"}:
+            raise ProviderError("invalid_request", "Choose live or demo mode.")
+        machines = demo.machines() if source == "demo" else await app.state.machines.get()
+        return [m.model_dump(by_alias=True) for m in machines]
+
+    @app.post("/api/plan")
+    async def journey(payload: PlanRequest, request: Request):
+        if payload.departure is not None and abs(payload.departure - now_ms()) > 60000:
+            raise ProviderError(
+                "invalid_request", "This prototype plans departures now. Please start a new search."
+            )
+        payload.departure = payload.departure or now_ms()
+        # Hash only lives in memory; personal journey coordinates are not persisted.
+        serialized = payload.model_dump(exclude={"departure"})
+        key = hashlib.sha256(json.dumps(serialized, sort_keys=True).encode()).hexdigest()
+        existing = app.state.inflight.get(key)
+        if existing:
+            return (await asyncio.shield(existing)).model_dump(by_alias=True)
+        if len(app.state.inflight) >= 3:
+            raise ProviderError(
+                "busy", "A few journeys are already being planned. Please wait a moment."
+            )
+        lease = now_ms() + 25000 + secrets.randbelow(1000) / 1000
+        if not app.state.store.acquire("journey", 500, 2, 100, now_ms(), lease):
+            raise ProviderError("busy", "Please wait a moment before starting another journey.")
+
+        async def run():
+            router = demo.route if payload.source == "demo" else app.state.maps.route
+
+            async def directory():
+                return (
+                    demo.machines() if payload.source == "demo" else await app.state.machines.get()
+                )
+
+            try:
+                async with asyncio.timeout(22):
+                    return await plan(payload, router, directory)
+            except TimeoutError as exc:
+                raise ProviderError(
+                    "deadline", "Planning took too long. Please try again with fewer stopovers."
+                ) from exc
+            finally:
+                app.state.store.release("journey", lease)
+                app.state.inflight.pop(key, None)
+
+        task = asyncio.create_task(run())
+        app.state.inflight[key] = task
+        # The task is bounded even if the browser disconnects. Duplicate requests share it.
+        return (await asyncio.shield(task)).model_dump(by_alias=True)
+
+    frontend = ROOT / "web/dist"
+    if frontend.is_dir():
+        app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+    return app
+
+
+app = create_app()

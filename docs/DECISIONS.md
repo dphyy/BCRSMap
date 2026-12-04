@@ -2,10 +2,11 @@
 
 Planning baseline: 5 December 2026. Distinguish proposed design choices from verified provider capabilities. Update this document as M0 supplies reproducible evidence.
 
-## Proposed decisions
+## Decisions
 
 | Decision | Rationale | Revisit when |
 | --- | --- | --- |
+| Python backend with FastAPI and SQLite | Explicit owner preference; straightforward local operation | Hosting or scale requires a different storage deployment |
 | Mobile website first | Map selection and comparison suit the core task | Native navigation/background requirements emerge |
 | OneMap first provider candidate | Singapore-focused search and transit modes | Pilot routing quality or access is inadequate |
 | One return stop, before/after transit in MVP | Useful trips with fewer timing/topology risks | Basic itinerary validation is dependable |
@@ -22,7 +23,7 @@ Planning baseline: 5 December 2026. Distinguish proposed design choices from ver
 - Its [HTTP client](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/client/bcrs_client.go) uses a shared token bucket for outbound attempts and token acquisition. The inspected implementation did not honour `Retry-After` and retried `403` responses. Re-inspect at a pinned commit before adopting code.
 - Its [poller](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/poller/poller.go) obtains operating state through locations and polls bins for all known non-deleted machines. An on-demand scheduler is a planned change, not an existing configuration option.
 - A direct retrieval of the official map application during earlier investigation returned `403`. A working live BCRS API integration has not been demonstrated for this project. Older endpoint references may be obsolete.
-- [OneMap routing documentation](https://www.onemap.gov.sg/apidocs/routing) describes walking/public transport and transit/bus/rail modes. Actual account access, mode fidelity, response timing and quotas need M0 validation.
+- [OneMap routing documentation](https://www.onemap.gov.sg/apidocs/routing) describes walking/public transport and transit/bus/rail modes. Authenticated routing and mode mapping were verified; current account quotas still require confirmation.
 - OneMap published quota guidance varies by document/date; confirm the effective limit for the account. The app's proposed 2 requests/second is independent of the provider ceiling. [Workshop material](https://www.onemap.gov.sg/apidocs/static/media/OneMap_API_Workshop_Demo_260825.6522ddef4affd370a81a.pdf).
 - Google transit routes [do not accept intermediate waypoints](https://developers.google.com/maps/documentation/routes/transit-route); combining separately timed segments would still be needed. Google also has [provider-specific caching and display rules](https://developers.google.com/maps/documentation/routes/policies) and [request/element billing](https://developers.google.com/maps/documentation/routes/usage-and-billing).
 - Do not assume public live train arrivals are available. [MOT's published response](https://www.mot.gov.sg/news-resources/newsroom/proposal-to-publish-real-time-train-arrival-data-on-lta-datamall/) says LTA does not provide them online. Validate present provider coverage and label estimates accurately.
@@ -53,6 +54,6 @@ No answers are needed to commit this planning baseline. Resolve the following at
 4. **Before route calibration (M3):** Should rail-only include LRT? Default label is MRT/LRT; strict MRT-only requires validated vehicle classification.
 5. **Before the pilot (M5):** What monthly spending ceiling and private hosting/access method does the owner prefer? Do not purchase subscriptions on the basis of this plan.
 
-## Planning delivery versus implementation
+## Implementation update
 
-This commit establishes the goal, architecture and build sequence. It does not claim any milestone is implemented or authorize automatic deployment, subscriptions or messages to BCRS. The immediate next engineering task is DATA-01/MAP-01 feasibility, followed by the foundation once provider assumptions are resolved.
+The owner subsequently authorized implementation, milestone commits and pushes. The local Python prototype is implemented. OneMap credentials are configured; BCRS access and the physical pilot remain unresolved. No subscriptions were purchased and no messages were sent to the operator. The earlier Workers/D1 scaffold is superseded by FastAPI/SQLite. See BUILD_PLAN.md for the current milestone status.

@@ -1,0 +1,1 @@
+"""BCRSMap Python application."""

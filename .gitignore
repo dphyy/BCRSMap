@@ -21,3 +21,11 @@ data/local/
 *.db-*
 *.log
 .DS_Store
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+web/dist/

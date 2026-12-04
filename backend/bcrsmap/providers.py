@@ -1,0 +1,251 @@
+import asyncio
+import hashlib
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, Field, ValidationError
+
+from .config import Settings
+from .models import Journey, Leg, Machine, Mode, Point, ProviderError, allowed, now_ms
+from .network import Network, cached
+from .storage import Store
+
+
+def decode_polyline(encoded: str) -> list[tuple[float, float]]:
+    cursor, lat, lng = 0, 0, 0
+    path = []
+
+    def next_value():
+        nonlocal cursor
+        result, shift = 0, 0
+        while True:
+            if cursor >= len(encoded) or shift > 30:
+                raise ProviderError("invalid_response", "Invalid route geometry.")
+            byte = ord(encoded[cursor]) - 63
+            cursor += 1
+            if byte < 0 or byte > 63:
+                raise ProviderError("invalid_response", "Invalid route geometry.")
+            result |= (byte & 31) << shift
+            shift += 5
+            if byte < 32:
+                return ~(result >> 1) if result & 1 else result >> 1
+
+    while cursor < len(encoded):
+        lat += next_value()
+        lng += next_value()
+        path.append((lat / 1e5, lng / 1e5))
+    return path
+
+
+def parse_route(
+    raw: dict, origin: Point, destination: Point, mode: Mode, departure: int
+) -> Journey:
+    try:
+        if mode == "walk":
+            if raw.get("status") != 0:
+                raise ProviderError("no_route", "No walking route was found.")
+            seconds = float(raw["route_summary"]["total_time"])
+            if not 0 <= seconds <= 172800:
+                raise ValueError("Invalid walking duration")
+            arrival = departure + int(seconds * 1000)
+            leg = Leg(
+                mode="WALK",
+                origin=origin,
+                destination=destination,
+                departure=departure,
+                arrival=arrival,
+                distance=raw["route_summary"]["total_distance"],
+                instruction=f"Walk to {destination.name}",
+                path=decode_polyline(raw["route_geometry"]),
+            )
+            return Journey(legs=[leg], departure=departure, arrival=arrival, source="live")
+        choices = []
+        for itinerary in raw["plan"]["itineraries"]:
+            legs = []
+            invalid = False
+            for raw_leg in itinerary["legs"]:
+                travel = {
+                    "WALK": "WALK",
+                    "BUS": "BUS",
+                    "SUBWAY": "RAIL",
+                    "RAIL": "RAIL",
+                    "TRAM": "RAIL",
+                }.get(raw_leg["mode"])
+                if not travel:
+                    invalid = True
+                    break
+                a = Point(
+                    lat=raw_leg["from"]["lat"],
+                    lng=raw_leg["from"]["lon"],
+                    name=raw_leg["from"].get("name") or origin.name,
+                )
+                b = Point(
+                    lat=raw_leg["to"]["lat"],
+                    lng=raw_leg["to"]["lon"],
+                    name=raw_leg["to"].get("name") or destination.name,
+                )
+                line = raw_leg.get("routeShortName")
+                leg = Leg(
+                    mode=travel,
+                    origin=a,
+                    destination=b,
+                    departure=raw_leg["startTime"],
+                    arrival=raw_leg["endTime"],
+                    distance=raw_leg["distance"],
+                    line=line,
+                    instruction=f"Walk to {b.name}"
+                    if travel == "WALK"
+                    else f"Take {raw_leg.get('routeLongName') or line or travel} to {b.name}",
+                    path=decode_polyline(raw_leg["legGeometry"]["points"])
+                    if raw_leg.get("legGeometry")
+                    else [(a.lat, a.lng), (b.lat, b.lng)],
+                )
+                if (
+                    leg.departure < (legs[-1].arrival if legs else departure)
+                    or leg.arrival < leg.departure
+                ):
+                    invalid = True
+                legs.append(leg)
+            if invalid or not legs or itinerary["endTime"] < legs[-1].arrival:
+                continue
+            journey = Journey(
+                legs=legs, departure=departure, arrival=itinerary["endTime"], source="live"
+            )
+            if allowed(journey, mode):
+                choices.append(journey)
+        if not choices:
+            raise ProviderError("no_route", "No route meets the selected transport preference.")
+        return min(choices, key=lambda j: j.arrival)
+    except (KeyError, TypeError, ValueError, ValidationError) as exc:
+        raise ProviderError(
+            "invalid_response", "The route provider returned an unexpected itinerary."
+        ) from exc
+
+
+class OneMap:
+    def __init__(self, config: Settings, network: Network):
+        self.config = config
+        self.network = network
+        self._token = ""
+        self._expires = 0
+        self._token_lock = asyncio.Lock()
+
+    async def token(self, deadline: int) -> str:
+        if self.config.token:
+            return self.config.token
+        if not self.config.email or not self.config.password:
+            raise ProviderError(
+                "not_configured",
+                "Live routing needs OneMap credentials. You can explore the demo meanwhile.",
+            )
+        async with self._token_lock:
+            if self._token and self._expires > now_ms():
+                return self._token
+            raw = await self.network.json(
+                "onemap",
+                "https://www.onemap.gov.sg/api/auth/post/getToken",
+                deadline,
+                method="POST",
+                json={"email": self.config.email, "password": self.config.password},
+            )
+            if not raw.get("access_token"):
+                raise ProviderError("unauthorized", "OneMap authentication failed.")
+            self._token = raw["access_token"]
+            self._expires = min(
+                now_ms() + 1800000,
+                int(raw.get("expiry_timestamp", (now_ms() + 1800000) / 1000)) * 1000 - 60000,
+            )
+            return self._token
+
+    async def route(
+        self, origin: Point, destination: Point, mode: Mode, departure: int, deadline: int
+    ) -> Journey:
+        token = await self.token(deadline)
+        sg = datetime.fromtimestamp(departure / 1000, UTC) + timedelta(hours=8)
+        params = {
+            "start": f"{origin.lat},{origin.lng}",
+            "end": f"{destination.lat},{destination.lng}",
+            "routeType": "walk" if mode == "walk" else "pt",
+            "mode": "transit" if mode in ("mixed", "walk") else mode,
+            "date": sg.strftime("%m-%d-%Y"),
+            "time": sg.strftime("%H:%M:%S"),
+            "numItineraries": "3",
+        }
+        raw = await self.network.json(
+            "onemap",
+            "https://www.onemap.gov.sg/api/public/routingsvc/route",
+            deadline,
+            params=params,
+            headers={"Authorization": token},
+        )
+        return parse_route(raw, origin, destination, mode, departure)
+
+    async def search(self, query: str) -> list[Point]:
+        raw = await self.network.json(
+            "onemap",
+            "https://www.onemap.gov.sg/api/common/elastic/search",
+            params={"searchVal": query, "returnGeom": "Y", "getAddrDetails": "Y", "pageNum": "1"},
+        )
+        try:
+            return [
+                Point(
+                    lat=float(r["LATITUDE"]), lng=float(r["LONGITUDE"]), name=r["SEARCHVAL"][:200]
+                )
+                for r in raw["results"][:6]
+            ]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ProviderError(
+                "invalid_response", "Address search returned an unexpected response."
+            ) from exc
+
+
+class MachineFeed(BaseModel):
+    machines: list[Machine] = Field(max_length=5000)
+
+
+def parse_machines(raw: dict, fetched_at: int) -> list[Machine]:
+    try:
+        feed = MachineFeed.model_validate(raw)
+    except ValidationError as exc:
+        raise ProviderError(
+            "invalid_response", "The machine feed does not match the validated format."
+        ) from exc
+    ids = set()
+    for machine in feed.machines:
+        if machine.id in ids:
+            raise ProviderError("invalid_response", "Duplicate machine identifiers in the feed.")
+        ids.add(machine.id)
+        machine.source = "live"
+        machine.operating.fetched_at = fetched_at
+        machine.capacity.fetched_at = fetched_at
+    return feed.machines
+
+
+class Machines:
+    def __init__(self, config: Settings, store: Store, network: Network):
+        self.config, self.store, self.network = config, store, network
+
+    async def get(self) -> list[Machine]:
+        if not self.config.feed_url:
+            raise ProviderError(
+                "not_configured",
+                "Live machine availability is not connected yet. Ordinary routes work; return recommendations need a verified BCRS feed.",
+            )
+        if urlparse(self.config.feed_url).scheme != "https":
+            raise ProviderError("not_configured", "The configured machine feed must use HTTPS.")
+        key = "live:machines:" + hashlib.sha256(self.config.feed_url.encode()).hexdigest()
+
+        async def fetch():
+            headers = (
+                {"Authorization": f"Bearer {self.config.feed_token}"}
+                if self.config.feed_token
+                else {}
+            )
+            raw = await self.network.json("bcrs", self.config.feed_url, headers=headers)
+            machines = parse_machines(raw, now_ms())
+            metadata = [m.model_dump(exclude={"operating", "capacity"}) for m in machines]
+            self.store.set("live:machine-metadata", metadata, now_ms() + 86400000)
+            return [m.model_dump() for m in machines]
+
+        data = await cached(self.store, key, 120000, fetch)
+        return [Machine.model_validate(m) for m in data]

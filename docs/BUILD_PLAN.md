@@ -1,6 +1,20 @@
 # Build plan
 
-Planning baseline: 5 December 2026, Asia/Singapore.
+Updated 5 December 2026, Asia/Singapore. The owner requested Python during implementation; FastAPI replaces the original TypeScript backend proposal.
+
+## Current milestone status
+
+| Milestone | Status and evidence |
+| --- | --- |
+| M0 | OneMap verified with five live probes and a browser journey. BCRS live access blocked by 403; live release gate remains open. |
+| M1 | Python/FastAPI, SQLite migrations, React/Vite and CI implemented. |
+| M2 | Normalized feed adapter, freshness, eligibility, cache and shared limits implemented and tested. Official feed verification remains blocked. |
+| M3 | Baseline, endpoint returns, timed onward segments, mode filtering and ranking implemented. Live ordinary routing verified; real return routing awaits the feed. |
+| M4 | Responsive UI, map/search, cards, itinerary, refresh, fallback and late-response protection implemented. Browser QA recorded in VALIDATION.md. |
+| M5 | Local prototype available. Owner-only hosting and physical pilot remain pending; no real return attempt is claimed. |
+| M6 | Optional rail/bus stopovers implemented with synthetic tests. Real transfer/access and fare validation remain pending. |
+
+The deliverable is a local prototype, not a completed live recycling pilot. See [FEASIBILITY.md](FEASIBILITY.md) for the remaining external dependency.
 
 ## Outcome and definition of success
 
@@ -69,7 +83,7 @@ Exit criteria:
 
 Tasks:
 
-- Scaffold TypeScript/Next.js using then-current stable supported dependencies, a pinned runtime and a committed lockfile.
+- Scaffold Python/FastAPI and React/TypeScript using supported dependencies, a pinned runtime and a committed lockfile.
 - Add formatting, linting, type checking, unit-test tooling and CI. Document the actual commands in README once they exist.
 - Introduce provider interfaces, runtime response validation, typed failures and sanitized fixtures.
 - Set up a durable local SQLite store with migrations and a documented hosted-storage choice before deployment.
@@ -110,7 +124,7 @@ Tasks:
 - Add map pins, baseline comparison, up to three result cards and a step-by-step itinerary.
 - Show machine entrance/access notes, status source, freshness, return allowance and added inconvenience.
 - Add pre-departure refresh, unavailable-machine fallback and explicit partial-result states.
-- Debounce address search; cancel superseded queued work and ignore late results from old searches.
+- Debounce address search; abort superseded browser requests and ignore late results from old searches; keep server work bounded.
 - Use a short journey deadline rather than holding the UI through lengthy provider cooldowns.
 
 Exit criteria: end-to-end tests cover normal planning, mode changes, stale refresh failure, empty results and fallback. Keyboard operation and mobile layout are manually checked. No stale itinerary replaces a newer search.

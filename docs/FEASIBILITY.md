@@ -1,29 +1,19 @@
 # Provider feasibility — 5 December 2026
 
-## Observed checks
+## Verified
 
-- A single unauthenticated GET to `https://bts.bcrs.sg/forapi/v2/locations/access-token` returned HTTP 403 with an Azure Application Gateway HTML response. No access-control bypass or repeated retries were attempted.
-- A single GET to OneMap's public-transport routing endpoint, with valid-format coordinates/date/time but no authorization, returned HTTP 401 (`Unauthorized`).
-- The owner is registering for OneMap. Credentials are not yet configured.
+OneMap credentials are configured locally. Five low-volume authenticated probes succeeded: Orchard–Raffles Place in rail, bus and mixed modes; Tampines–Expo in rail mode; and an Orchard walking route. Rail legs use `SUBWAY`, bus legs use `BUS`, and walking has a separate response schema. A real Orchard–Raffles journey also worked through FastAPI and the browser UI. Tokens and raw responses are excluded from Git.
 
-## Gate outcome
+OneMap geometry, initial waiting, mode filtering and onward departure times are handled by the Python adapter. Transit times are estimates, not independently verified live arrivals. Account quotas and persistent caching rights remain unverified, so route/address responses are not saved.
 
-The live-data gate remains **unpassed**. Neither working live machine availability nor authenticated live transit routing has been demonstrated. This is a provider-access blocker, not a reason to present fixture data as live.
+## BCRS access blocker
 
-The owner has authorized implementation through a usable prototype. Independent foundation, provider adapters, deterministic routing, UI and tests will proceed with an explicit demonstration mode. Live mode must fail transparently until real dependencies are configured and verified. Demo observations and routes must never enter the live cache or live recommendations.
+Single requests to each referenced prefix — `/forapi/v2/locations/access-token` and `/ab0capi/map-token` on `bts.bcrs.sg` — returned HTTP 403 with Azure Application Gateway HTML. No bypass or retry loop was attempted. A working and permitted live machine feed has **not** been established.
 
-## Implementation decisions
+The BCRSTracking repository informed the investigation, but its source was not copied. The independent backend accepts an approved normalized HTTPS feed described in [INTEGRATIONS.md](INTEGRATIONS.md). That contract is implemented and tested; it is not an official BCRS API or a completed BCRS connection.
 
-- Use the Sites Vinext starter for Next.js-compatible React routes on Cloudflare Workers, with D1 for hosted persistence and shared request controls. This replaces the proposed local-only SQLite implementation with SQLite-compatible D1 locally and remotely.
-- Keep the application in `web/`; GitHub remains the source of record for milestone commits.
-- Implement independent adapters rather than copying the tracker's source. Its old endpoint remains configurable and disabled unless explicitly enabled with supported access. Do not infer machine capacity from undocumented conversions.
-- Provide a normalized, authenticated-by-configuration feed option so an approved BCRS integration can be connected without rewriting the planner. Runtime credentials remain server-side.
-- Capture normalized fixtures with explicit synthetic provenance. They validate behaviour, not live-provider fidelity or real journey quality.
+## Release boundary
 
-## Required before a live release
+The local prototype has live ordinary OneMap routing and complete synthetic return-aware journeys. Live mode never substitutes demo machines. The live-data gate remains open until an approved feed's operating state, capacity, source timestamps, hours and material semantics can be checked against at least three real machines.
 
-1. Configure OneMap credentials; verify the five representative routing cases and mode mapping against actual responses.
-2. Obtain a supported BCRS feed; compare at least three machine observations with the official map, verify capacity semantics and source timestamps, and document operating hours.
-3. Run the personal pilot, including actual returns. The assistant cannot claim to have physically returned containers or measured real-world detours.
-
-M0 investigation is recorded; M0's live release gate is still open. Subsequent milestone reports must preserve this distinction.
+The remaining real-world release checks are an owner pilot, actual return attempts and private hosting if desired. Automated tests and synthetic journeys cannot establish physical access or actual capacity at arrival.
