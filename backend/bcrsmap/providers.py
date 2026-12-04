@@ -247,8 +247,22 @@ class Machines:
             )
             raw = await self.network.json("bcrs", self.config.feed_url, headers=headers)
             machines = parse_machines(raw, now_ms())
-            metadata = [m.model_dump(exclude={"operating", "capacity"}) for m in machines]
-            self.store.set("live:machine-metadata", metadata, now_ms() + 86400000)
+            # Partial snapshots must not erase known locations. Retention is per
+            # machine so frequently seen IDs cannot keep absent ones indefinitely.
+            now = now_ms()
+            metadata_key = key + ":metadata"
+            metadata = {
+                identifier: entry
+                for identifier, entry in (self.store.get(metadata_key) or {}).items()
+                if entry["last_seen"] > now - 86400000
+            }
+            for machine in machines:
+                metadata[machine.id] = {
+                    "machine": machine.model_dump(exclude={"operating", "capacity"}),
+                    "last_seen": now,
+                }
+            self.store.set(metadata_key, metadata, now + 86400000)
+            # Only this snapshot's observations can participate in eligibility.
             return [m.model_dump() for m in machines]
 
         data = await cached(self.store, key, 120000, fetch)

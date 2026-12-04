@@ -4,10 +4,11 @@ Local checks on 5 December 2026. These results do not establish actual machine a
 
 ## Automated
 
-- All 38 Python rule/provider/planner/API tests pass, using synthetic fixtures and HTTPX mock transports.
+- All 43 Python rule/provider/planner/API tests pass, using synthetic fixtures and HTTPX mock transports.
 - SQLite tests verify request coordination across two database connections, concurrency slots, budgets, shared cooldown and cache-miss deduplication.
 - Retry tests cover no 403 retry, 429 cooldown, escalating backoff, attempt accounting and malformed JSON.
-- Routing tests cover all modes, return-off behaviour, dwell/onward timing, extra-time limits, excluded-machine fallback, stale operating status, source isolation, and optional rail versus bus stopovers.
+- Partial-feed tests preserve known metadata without treating missing observations as current availability. Failed refreshes retain metadata and do not renew status.
+- Routing tests cover pedestrian barriers, opening after departure, closing during the return, all modes, return-off behaviour, dwell/onward timing, extra-time limits, excluded-machine fallback, stale operating status, source isolation, and optional rail versus bus stopovers.
 - Ruff lint/format and frontend TypeScript, ESLint, Prettier and production build pass.
 
 ## Browser and live integration

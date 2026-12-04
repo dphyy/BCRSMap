@@ -313,13 +313,14 @@ function App() {
   useEffect(() => {
     const controller = new AbortController();
     setMachines([]);
+    if (!returns) return;
     api<Machine[]>(`/api/machines?source=${source}`, {
       signal: controller.signal,
     })
       .then(setMachines)
       .catch(() => {});
     return () => controller.abort();
-  }, [source]);
+  }, [source, returns]);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(""), 5000);

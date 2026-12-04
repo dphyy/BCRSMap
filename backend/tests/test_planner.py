@@ -1,6 +1,6 @@
 import pytest
 from bcrsmap import demo
-from bcrsmap.models import Journey, Leg, PlanRequest, ProviderError, now_ms
+from bcrsmap.models import Hours, Journey, Leg, PlanRequest, ProviderError, now_ms
 from bcrsmap.planner import plan
 
 
@@ -77,7 +77,7 @@ async def test_tight_budget_produces_honest_no_result():
     assert "Exceeds your extra-time limit" in result.rejected
 
 
-async def test_closing_during_dwell_is_rejected():
+async def test_unknown_access_hours_are_rejected():
     async def closed():
         machines = demo.machines()
         for m in machines:
@@ -86,6 +86,43 @@ async def test_closing_during_dwell_is_rejected():
 
     result = await plan(request(), demo.route, closed)
     assert not result.options
+
+
+async def test_walking_barrier_prevents_return_recommendation():
+    async def route(a, b, mode, departure, deadline):
+        if mode == "walk":
+            raise ProviderError("no_route", "No pedestrian access to this return point")
+        return await demo.route(a, b, mode, departure, deadline)
+
+    result = await plan(request(), route, directory)
+    assert result.baseline.legs and not result.options
+    assert "No pedestrian access to this return point" in result.rejected
+
+
+@pytest.mark.parametrize("opens,closes,accepted", [(1, 60, True), (-60, 4, False)])
+async def test_hours_are_checked_at_arrival_through_end_of_return(
+    monkeypatch, opens, closes, accepted
+):
+    now = now_ms() // 60000 * 60000
+    monkeypatch.setattr("bcrsmap.planner.now_ms", lambda: now)
+    machine = demo.machines(now)[0]
+    minute = int((now // 60000 + 480) % 1440)
+    machine.hours = Hours(open=(minute + opens) % 1440, close=(minute + closes) % 1440)
+
+    async def machines():
+        return [machine]
+
+    async def route(a, b, mode, departure, deadline):
+        result = await demo.route(a, b, mode, departure, deadline)
+        if mode == "walk":
+            result.arrival = departure + 120000
+            result.legs[-1].arrival = result.arrival
+        return result
+
+    result = await plan(request(departure=now), route, machines)
+    assert bool(result.options) is accepted
+    if not accepted:
+        assert "Access hours do not cover your return" in result.rejected
 
 
 async def test_old_operating_status_is_not_fixed_by_fresh_capacity():

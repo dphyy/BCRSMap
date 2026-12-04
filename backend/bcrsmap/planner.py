@@ -11,6 +11,7 @@ from .models import (
     PlanRequest,
     ProviderError,
     allowed,
+    availability_reason,
     boardings,
     distance,
     eligibility,
@@ -94,7 +95,10 @@ async def plan(
         if machine.id in request.excluded:
             rejected["Excluded for this journey"] += 1
             continue
-        reason = eligibility(machine, now_ms(), departure, request.dwell)
+        # Hours must cover the eventual arrival, not necessarily the departure.
+        reason = availability_reason(machine, now_ms())
+        if not reason and machine.hours == "unknown":
+            reason = "Access hours do not cover your return"
         if reason:
             rejected[reason] += 1
             continue

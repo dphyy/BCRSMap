@@ -38,14 +38,14 @@ The configured feed normalizer must establish that all intended materials are su
 | Resource | Policy |
 | --- | --- |
 | Machine observations | 120-second successful cache, source age checked independently |
-| Machine metadata | 24-hour storage; never a substitute for current status |
+| Machine metadata | Per-machine 24-hour retention; partial responses preserve absent IDs without reusing their status |
 | Failed machine refresh | Suppressed for at least 30 seconds, or longer cooldown |
 | OneMap routes and addresses | No persistent cache pending data-storage policy review |
 | Identical active journeys | Coalesced in memory within a process |
 | Feed refresh | SQLite resource lease coalesces concurrent misses |
 | Auth token from email/password | Memory only, provider expiry with safety margin; at most 30 minutes |
 
-OneMap: starts at most twice per second, two concurrent requests, 300 attempts per UTC day. BCRS feed: one per second, one concurrent request, 500 attempts per UTC day. These are hardcoded personal defaults in `network.py`; adjust only after measuring usage and confirming provider limits. Journey submissions have a separate 100/day budget and two active slots. No background islandwide polling runs.
+OneMap: starts at most twice per second, two concurrent requests, 300 attempts per UTC day. BCRS feed: one per second, one concurrent request, 500 attempts per UTC day. These are hardcoded personal defaults in `network.py`; adjust only after measuring usage and confirming provider limits. Journey submissions have a separate 100/day budget and two active slots. No background islandwide polling runs. Turning returns off also suppresses the frontend machine-directory request.
 
 Every upstream attempt, including authentication and retries, consumes budget. Each network queue holds at most 30 callers per process. Timeouts are 10 seconds per attempt and at most 22 seconds for a journey. Retry transient network/5xx failures at most twice with jitter. A 429 sets shared `Retry-After` cooldown; repeated throttling increases backoff to five minutes. Never retry 401/403 automatically. Failure never becomes affirmative availability.
 

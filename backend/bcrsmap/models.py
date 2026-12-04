@@ -156,7 +156,7 @@ def open_throughout(machine: Machine, arrival: int, dwell: int) -> bool:
     return length > 0 and elapsed < length and elapsed + dwell <= length
 
 
-def eligibility(machine: Machine, now: int, arrival: int, dwell: int) -> str | None:
+def availability_reason(machine: Machine, now: int) -> str | None:
     if not fresh(machine.operating, now) or not fresh(machine.capacity, now):
         return "Status is stale or source age is unknown"
     if machine.operating.status != "available":
@@ -165,6 +165,13 @@ def eligibility(machine: Machine, now: int, arrival: int, dwell: int) -> str | N
         machine.capacity.fill_percent is not None and machine.capacity.fill_percent >= 70
     ):
         return "Machine is full, filling fast or capacity is unknown"
+    return None
+
+
+def eligibility(machine: Machine, now: int, arrival: int, dwell: int) -> str | None:
+    reason = availability_reason(machine, now)
+    if reason:
+        return reason
     if not open_throughout(machine, arrival, dwell):
         return "Access hours do not cover your return"
     return None

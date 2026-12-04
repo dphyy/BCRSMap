@@ -17,3 +17,11 @@ The BCRSTracking repository informed the investigation, but its source was not c
 The local prototype has live ordinary OneMap routing and complete synthetic return-aware journeys. Live mode never substitutes demo machines. The live-data gate remains open until an approved feed's operating state, capacity, source timestamps, hours and material semantics can be checked against at least three real machines.
 
 The remaining real-world release checks are an owner pilot, actual return attempts and private hosting if desired. Automated tests and synthetic journeys cannot establish physical access or actual capacity at arrival.
+
+## Follow-up access audit
+
+The tracker revision at the follow-up audit was `e64a6ee5c5ecc9a5946d9b41940206dfddbf5aa2`. Its [client](https://github.com/TheDJVG/BCRSTracking/blob/e64a6ee5c5ecc9a5946d9b41940206dfddbf5aa2/internal/client/bcrs_client.go) still resolves the token route to `/forapi/v2/locations/access-token`; it does not supply a separate hosted data feed. No alternative integration was established.
+
+The [official machine finder](https://returnright.sg/p/find-my-nearest-rvm) currently embeds `https://returnright.sg/px/`. One normal retrieval of that linked page also returned HTTP 403. The user has not yet checked whether it loads in their own browser. No browser challenge was bypassed and no blocked endpoint retry loop was run.
+
+This evidence confirms an access limitation in the present environment; it does not prove that the consumer map is unavailable to everybody. The next useful external evidence is whether the owner can use the official finder normally, or a working provider integration with known source timestamps and capacity semantics.

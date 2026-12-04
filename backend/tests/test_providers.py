@@ -1,7 +1,13 @@
+import hashlib
+
+import httpx
 import pytest
+from bcrsmap.config import Settings
 from bcrsmap.demo import PLACES, machines
 from bcrsmap.models import ProviderError, now_ms
-from bcrsmap.providers import parse_machines, parse_route
+from bcrsmap.network import Network
+from bcrsmap.providers import Machines, parse_machines, parse_route
+from bcrsmap.storage import Store
 
 
 def test_missing_source_timestamp_is_preserved_as_unknown():
@@ -51,3 +57,50 @@ def test_malformed_provider_response_is_rejected():
         parse_route(
             {"plan": {"itineraries": [{"oops": True}]}}, PLACES[0], PLACES[1], "mixed", now_ms()
         )
+
+
+async def test_partial_feed_keeps_metadata_without_reusing_missing_observations():
+    url = "https://feed.example.test/machines"
+    key = "live:machines:" + hashlib.sha256(url.encode()).hexdigest()
+    store = Store()
+    first, second = machines()[:2]
+    responses = [
+        {"machines": [first.model_dump(), second.model_dump()]},
+        {"machines": [first.model_copy(update={"name": "Updated name"}).model_dump()]},
+    ]
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=responses.pop(0)))
+    ) as client:
+        feed = Machines(Settings(feed_url=url), store, Network(store, client))
+        assert len(await feed.get()) == 2
+        store.set(key, None, 0)  # Expire the snapshot without changing source ages.
+        current = await feed.get()
+        assert [machine.id for machine in current] == [first.id]
+        metadata = store.get(key + ":metadata")
+        assert metadata[first.id]["machine"]["name"] == "Updated name"
+        assert second.id in metadata
+        assert "capacity" not in metadata[second.id]["machine"]
+        assert "operating" not in metadata[second.id]["machine"]
+    store.close()
+
+
+async def test_failed_feed_refresh_preserves_metadata_but_not_available_status():
+    url = "https://feed.example.test/machines"
+    key = "live:machines:" + hashlib.sha256(url.encode()).hexdigest()
+    store = Store()
+    replies = [
+        httpx.Response(200, json={"machines": [machines()[0].model_dump()]}),
+        httpx.Response(403),
+    ]
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: replies.pop(0))
+    ) as client:
+        feed = Machines(Settings(feed_url=url), store, Network(store, client))
+        await feed.get()
+        original = store.get(key + ":metadata")
+        store.set(key, None, 0)
+        with pytest.raises(ProviderError):
+            await feed.get()
+        assert store.get(key + ":metadata") == original
+        assert store.get(key) is None
+    store.close()
