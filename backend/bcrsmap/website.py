@@ -282,13 +282,21 @@ class WebsiteMachines:
                     await asyncio.wait_for(requests_seen.wait(), timeout=4)
                 except TimeoutError:
                     pass  # Some locations might never issue a bin request.
-            await page.wait_for_load_state("networkidle", timeout=25000)
             readings_by_id = {}
             outcomes = Counter()
             for identifier, request in list(bin_requests.items()):
                 response = await request.response()
                 outcomes[response.status if response else "failed"] += 1
                 readings_by_id[identifier] = await successful_rows(response)
+            # The surrounding CMS page can keep loading after the map has
+            # finished. Only the iframe that owns the badges must settle.
+            search_handle = await search.element_handle()
+            finder_frame = await search_handle.owner_frame() if search_handle else None
+            if finder_frame is None:
+                raise ProviderError(
+                    "unavailable", "The official machine finder closed during the check."
+                )
+            await finder_frame.wait_for_load_state("networkidle", timeout=12000)
             settled = await items.evaluate_all(CARD_LIST)
             checked = now_ms()
             cards = []

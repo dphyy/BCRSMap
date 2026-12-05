@@ -818,7 +818,21 @@ function App() {
           {error && (
             <div className="error" role="alert">
               <Info size={18} />
-              <span>{error}</span>
+              <span>
+                {error}
+                {nearest && online && (
+                  <>
+                    {" "}
+                    <a
+                      href="https://returnright.sg/p/find-my-nearest-rvm"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open the official machine finder
+                    </a>
+                  </>
+                )}
+              </span>
             </div>
           )}
           <section className="results" aria-live="polite">

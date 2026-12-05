@@ -448,7 +448,12 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
         # The page can already be idle when initial cards are painted.
         settled = dispatch.done()
 
-    page.wait_for_load_state.side_effect = finish
+    search = frame.get_by_role.return_value
+    finder_frame = await (await search.element_handle()).owner_frame()
+    finder_frame.wait_for_load_state.side_effect = finish
+    page.wait_for_load_state.side_effect = AssertionError(
+        "Unrelated parent traffic must not block the finder"
+    )
 
     store = Store()
     try:
