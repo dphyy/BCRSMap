@@ -427,6 +427,8 @@ function App() {
         ?.scrollIntoView({ block: "start" });
   }, [detail, selected]);
   const selectedFresh = !selected?.machine || isFresh(selected.machine, clock);
+  const addedMinutes = (option: Option) =>
+    duration(option) - duration(plan!.baseline);
   const routeCard = (o: Option, index: number) => (
     <button
       key={o.id}
@@ -448,7 +450,7 @@ function App() {
         <span className="extra">
           {nearest
             ? Math.round(o.legs.reduce((n, l) => n + l.distance, 0)) + " m"
-            : "+" + Math.ceil(o.extraMinutes) + " min"}
+            : "+" + addedMinutes(o) + " min"}
         </span>
       </div>
       <div className="card-title">
@@ -889,9 +891,8 @@ function App() {
                 <span className="reason-pill">{selected.reason}</span>
                 {!nearest && selected.machine && (
                   <p className="detail-extra">
-                    {selected.extraMinutes >= 0 ? "+" : ""}
-                    {Math.ceil(selected.extraMinutes)} min compared with your
-                    ordinary route
+                    +{addedMinutes(selected)} min compared with your ordinary
+                    route
                   </p>
                 )}
               </div>

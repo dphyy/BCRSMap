@@ -293,3 +293,34 @@ async def test_nearest_reuses_area_but_respects_a_newer_full_label():
     assert await lookup.get(PLACES[:1]) == []
     lookup._collect.assert_not_awaited()
     store.close()
+
+
+async def test_repeat_partial_search_keeps_the_combined_snapshot():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines, area_key
+
+    maps = AsyncMock()
+    maps.nearby_postal.side_effect = ["123456", "654321"] * 2
+    maps.search.return_value = [PLACES[0]]
+    store = Store()
+    machine = {
+        "name": "First area",
+        "address": "Address 123456",
+        "status": "In Operation",
+        "hours": "24 Hrs",
+        "checked_at": now_ms(),
+    }
+    lookup = WebsiteMachines(store, maps)
+
+    async def partial(queries):
+        store.set(area_key(queries[0]), [machine], now_ms() + 120000)
+        return [machine]
+
+    lookup._collect = AsyncMock(side_effect=partial)
+    for _ in range(2):
+        result = await lookup.get(PLACES[:2])
+        assert result[0].name == "First area"
+    lookup._collect.assert_awaited_once_with(["123456", "654321"])
+    store.close()

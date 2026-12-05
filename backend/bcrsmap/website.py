@@ -350,28 +350,37 @@ class WebsiteMachines:
                 await asyncio.gather(*(self.maps.nearby_postal(p) for p in search_points))
             )
         )
-        cards = []
-        missing = []
-        for query in queries:
-            area = self.store.get(area_key(query))
-            if area is None:
-                missing.append(query)
-            else:
-                cards.extend(area)
-        if missing:
-            key = "website-cards:" + hashlib.sha256("\n".join(sorted(missing)).encode()).hexdigest()
-            # Cache rendered public card fields, not OneMap geocoding responses or journey coordinates.
-            loaded = await cached(
-                self.store,
-                key,
-                120000,
-                lambda: self._collect(missing),
-                now_ms() + 30000,
-                valid_until=lambda records: (
-                    min((r["checked_at"] for r in records), default=now_ms()) + 120000
-                ),
-            )
-            cards.extend(loaded)
+
+        async def load_areas():
+            cards = []
+            missing = []
+            for query in queries:
+                area = self.store.get(area_key(query))
+                if area is None:
+                    missing.append(query)
+                else:
+                    cards.extend(area)
+            if missing:
+                try:
+                    cards.extend(await self._collect(missing))
+                except ProviderError:
+                    if not cards:
+                        raise
+            return cards
+
+        # Key the combined snapshot by the requested areas even if only one of
+        # them completed. Repeating that search should not trigger a new browser.
+        key = "website-cards:" + hashlib.sha256("\n".join(sorted(queries)).encode()).hexdigest()
+        cards = await cached(
+            self.store,
+            key,
+            120000,
+            load_areas,
+            now_ms() + 30000,
+            valid_until=lambda rows: (
+                min((r["checked_at"] for r in rows), default=now_ms()) + 120000
+            ),
+        )
         result = {}
         semaphore = asyncio.Semaphore(2)
 

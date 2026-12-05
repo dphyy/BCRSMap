@@ -52,3 +52,11 @@ Later collector attempts hit search timeouts. The app retained the ten-minute or
 ## Recovery
 
 Stop the Python process with Ctrl-C. To reset the disposable application cache, stop Python and move `data/local/bcrsmap.sqlite` and its `-wal`/`-shm` companions aside together; do not do this while running. Restarting recreates the schema. Keep `.env.local` private and unchanged. Use Git commits to revert code; do not reset shared history. Schema changes should include forward migrations and backup instructions before storing irreplaceable data.
+
+## Live planner update, 5 December 2026
+
+On a journey to Kent Ridge, the ordinary route and three return options were evaluated at the same departure time. The fastest ordinary itinerary found in the final check transferred at Jurong East and Buona Vista. The return choices added about six minutes. With recent finder areas available, the search took 7.09 seconds and an immediate repeat took 2.01 seconds. Earlier searches requiring a fresh finder visit took about 31 seconds. The nearest-machine query reused the area and walking results and returned a nearby machine. These timings describe individual local requests.
+
+A City Hall–Changi Village search combined the East West Line and bus 19 at Tampines. The app returned three Tampines One machines during the transfer with the same estimated arrival time as the ordinary route. Tests cover both transfer directions and a missed boarding in the timetable comparison.
+
+A browser check at 390 pixels wide confirmed that the map and planner stack vertically without horizontal overflow. A named familiar route persisted across reload and could be removed. Desktop map checks showed a Bus 167 label and a red NS label. All 72 Python tests passed along with the frontend checks and production build.
