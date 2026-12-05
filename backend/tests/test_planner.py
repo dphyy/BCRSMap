@@ -12,15 +12,42 @@ async def directory():
     return demo.machines()
 
 
-async def test_return_stop_dwell_and_onward_departure_are_consistent():
-    result = await plan(request(), demo.route, directory)
+@pytest.mark.parametrize("dwell,minutes", [(None, 2), (2, 2), (3, 3), (5, 5), (10, 10)])
+async def test_return_stop_dwell_and_onward_departure_are_consistent(dwell, minutes):
+    result = await plan(request(dwell=dwell), demo.route, directory)
     assert result.options
     for option in result.options:
         i = next(i for i, leg in enumerate(option.legs) if leg.mode == "RETURN")
-        assert option.legs[i].arrival - option.legs[i].departure == 180000
+        assert option.legs[i].arrival - option.legs[i].departure == minutes * 60000
         assert option.legs[i + 1].departure >= option.legs[i].arrival
         assert option.extra_boardings == 0
         assert option.extra_minutes >= 0
+
+
+async def test_flexible_default_ranks_earliest_arrival_before_an_earlier_return_stop():
+    req = request(mode="walk")
+    assert req.dwell is None and req.detours == "transfers"
+    early, late = demo.machines()[::2][:2]
+
+    async def machines():
+        return [early, late]
+
+    async def walk(origin, destination, mode, departure, deadline):
+        journey = await demo.route(origin, destination, mode, departure, deadline)
+        minutes = {
+            (req.origin.name, early.name): 1,
+            (early.name, req.destination.name): 20,
+            (req.origin.name, late.name): 19,
+            (late.name, req.destination.name): 1,
+        }.get((origin.name, destination.name), 20)
+        journey.arrival = journey.legs[0].arrival = departure + minutes * 60000
+        return journey
+
+    flexible = await plan(req, walk, machines)
+    fixed = await plan(req.model_copy(update={"dwell": 2}), walk, machines)
+    assert [o.id for o in flexible.options] == [late.id, early.id]
+    assert flexible.options[0].arrival < flexible.options[1].arrival
+    assert fixed.options[0].id == early.id
 
 
 @pytest.mark.parametrize(
@@ -120,7 +147,7 @@ async def test_hours_are_checked_at_arrival_through_end_of_return(
             result.legs[-1].arrival = result.arrival
         return result
 
-    result = await plan(request(departure=now), route, machines)
+    result = await plan(request(departure=now, dwell=3), route, machines)
     assert bool(result.options) is accepted
     if not accepted:
         assert "Access hours do not cover your return" in result.rejected
@@ -177,7 +204,7 @@ async def test_intermediate_boardings_respect_stopover_preference(detours, trave
     assert bool(result.options) is accepted
     if accepted:
         assert result.options[0].extra_boardings == 1
-        assert result.options[0].extra_minutes == 3
+        assert result.options[0].extra_minutes == 2
 
 
 def test_same_boarding_point_offers_bishan_connection_only_when_catchable():

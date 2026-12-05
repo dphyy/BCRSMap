@@ -292,7 +292,7 @@ async def plan(
                     # Otherwise route from the station at the actual arrival time.
                     ride = rides[0]
                     first = await router(request.origin, machine, "walk", departure, deadline)
-                    onward = first.arrival + request.dwell * 60000
+                    onward = first.arrival + request.return_minutes * 60000
                     access = await router(machine, ride.origin, "walk", onward, deadline)
                     if access.arrival <= ride.departure:
                         tail = baseline.legs[first_board:]
@@ -324,7 +324,7 @@ async def plan(
                         departure=departure,
                         source=approach.source,
                     )
-                    onward = first.arrival + request.dwell * 60000
+                    onward = first.arrival + request.return_minutes * 60000
                     access = await router(machine, right.origin, "walk", onward, deadline)
                     if access.arrival <= right.departure:
                         tail = baseline.legs[baseline.legs.index(right) :]
@@ -340,7 +340,7 @@ async def plan(
                         )
                 else:
                     first = await router(request.origin, machine, first_mode, departure, deadline)
-                    onward = first.arrival + request.dwell * 60000
+                    onward = first.arrival + request.return_minutes * 60000
                     second = await router(
                         machine, request.destination, second_mode, onward, deadline
                     )
@@ -370,7 +370,7 @@ async def plan(
                 if not allowed(journey, request.mode):
                     rejected["Transport preference not met"] += 1
                     return
-                reason = eligibility(machine, now_ms(), first.arrival, request.dwell)
+                reason = eligibility(machine, now_ms(), first.arrival, request.return_minutes)
                 if reason:
                     rejected[reason] += 1
                     return
@@ -444,7 +444,7 @@ async def plan(
         if label_allows and not label_allows(candidate.machine):
             rejected["Machine availability changed"] += 1
             continue
-        reason = eligibility(candidate.machine, now_ms(), arrival, request.dwell)
+        reason = eligibility(candidate.machine, now_ms(), arrival, request.return_minutes)
         if reason:
             rejected[reason] += 1
         else:
@@ -458,6 +458,7 @@ async def plan(
 
     output.options.sort(
         key=lambda o: (
+            o.arrival if request.dwell is None else 0,
             o.score + min(3, (return_time(o) - o.departure) / 60000 * 0.1),
             return_time(o),
             o.walk_minutes,
@@ -498,7 +499,7 @@ async def nearest_plan(request, router, machines, departure, deadline, label_all
         if (
             journey.source == request.source
             and allowed(journey, "walk")
-            and not eligibility(machine, now_ms(), journey.arrival, request.dwell)
+            and not eligibility(machine, now_ms(), journey.arrival, request.return_minutes)
         ):
             reason = (
                 "At the same mapped walking point"
@@ -511,7 +512,7 @@ async def nearest_plan(request, router, machines, departure, deadline, label_all
     options = [
         o
         for o in options
-        if not eligibility(o.machine, now_ms(), o.arrival, request.dwell)
+        if not eligibility(o.machine, now_ms(), o.arrival, request.return_minutes)
         and (label_allows is None or label_allows(o.machine))
     ]
     options.sort(key=lambda o: (sum(leg.distance for leg in o.legs), o.arrival, o.id))

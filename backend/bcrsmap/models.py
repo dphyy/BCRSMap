@@ -77,12 +77,17 @@ class PlanRequest(Model):
     mode: Mode = "mixed"
     returns: bool = True
     max_extra: int | None = Field(default=None, ge=1, le=60)
-    dwell: int = Field(default=3, ge=1, le=20)
-    detours: Literal["endpoints", "transfers", "rail", "any"] = "endpoints"
+    dwell: int | None = Field(default=None, ge=1, le=20)
+    detours: Literal["endpoints", "transfers", "rail", "any"] = "transfers"
     departure: int | None = None
     source: Source = "live"
     nearest: bool = False
     excluded: list[str] = Field(default_factory=list, max_length=30)
+
+    @property
+    def return_minutes(self) -> int:
+        # Flexible searches use the shortest stop offered in the planner.
+        return 2 if self.dwell is None else self.dwell
 
 
 class Option(Journey):

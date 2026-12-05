@@ -230,7 +230,7 @@ function App() {
   const [nearest, setNearest] = useState(false),
     [mode, setMode] = useState<Mode>("mixed"),
     [returns, setReturns] = useState(true),
-    [dwell, setDwell] = useState(3),
+    [dwell, setDwell] = useState<Input["dwell"]>(null),
     [detours, setDetours] = useState<Input["detours"]>("transfers");
   const [editing, setEditing] = useState(true);
   const unavailable = useRef<Record<string, number>>({});
@@ -747,12 +747,17 @@ function App() {
                           <div className="select-wrap">
                             <select
                               aria-label="Return time allowance"
-                              value={dwell}
+                              value={dwell ?? ""}
                               onChange={(e) => {
                                 invalidate();
-                                setDwell(Number(e.target.value));
+                                setDwell(
+                                  e.target.value
+                                    ? Number(e.target.value)
+                                    : null,
+                                );
                               }}
                             >
+                              <option value="">N/A · Fastest journey</option>
                               {[2, 3, 5, 10].map((n) => (
                                 <option value={n} key={n}>
                                   {n} minutes
@@ -763,8 +768,9 @@ function App() {
                           </div>
                         </label>
                         <p>
-                          Walking and onward waiting are included. Bus
-                          interruptions receive a higher inconvenience penalty.
+                          {dwell === null
+                            ? "Allow 2 minutes at the machine and show the earliest arrival first."
+                            : "Walking and onward waiting are included. Extra bus boardings lower a route’s ranking."}
                         </p>
                       </details>
                     </div>

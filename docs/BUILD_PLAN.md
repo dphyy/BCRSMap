@@ -41,7 +41,7 @@ This is a recommendation based on reported observations, not a reservation or gu
 - Mobile-first website with map and itinerary cards.
 - Returns before the first boarding or after the final alighting. Verify this topology rather than assuming a machine near an endpoint qualifies.
 - Departure now first; add scheduled departure only after provider timing is validated.
-- A default return allowance of three minutes. The interface ranks by added time and interruption, with no required detour-time ceiling.
+- The default N/A setting allows two minutes at the machine and ranks eligible journeys by earliest arrival. A fixed allowance uses the selected duration and ranks by added time and interruption.
 - Exclude unknown, stale, full, faulty, closed or filling-fast machines from confident recommendations.
 - Store machine metadata and latest observations; save preferences and optional named places on the user's device.
 - Owner-only hosting on Render Free alongside the local loopback setup.

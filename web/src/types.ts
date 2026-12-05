@@ -60,7 +60,7 @@ export type Input = {
   mode: Mode;
   returns: boolean;
   nearest: boolean;
-  dwell: number;
+  dwell: number | null;
   detours: "endpoints" | "transfers" | "rail" | "any";
   excluded: string[];
 };

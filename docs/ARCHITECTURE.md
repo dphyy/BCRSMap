@@ -22,7 +22,7 @@ The backend serves the built frontend on the same origin. Development can use Vi
 4. Include candidates near the origin, transfers and destination. Compare up to nine in batches, subject to the planning deadline.
 5. Route to the machine, add the return allowance, then route onward at the resulting departure time.
 6. Validate every mode, status age, opening hours, transit interruption and extra-time constraint.
-7. Rank by added minutes + 3 per additional boarding + 5 per additional bus boarding. Penalties change ranking, not displayed journey duration.
+7. With an omitted or null `dwell` (N/A), allow two minutes to return containers and sort eligible journeys by arrival time. Break ties using the usual preference for fewer boardings and an earlier return. With an explicit duration, use that allowance and rank by added minutes, adding 3 per extra boarding and 5 per extra bus boarding plus a small penalty for a late return. The default interruption setting includes existing transfers and excludes extra boardings.
 8. Return up to three choices, the baseline and exclusion explanations.
 
 Walking access remains permitted in bus/rail modes. Before/after-transit mode rejects both extra boarding and transit on both sides of the return. Optional rail stopovers reject additional bus interruptions. Corridor geometry is only a shortlist: actual walking segments come from the router. Initial waiting is included by measuring from requested departure. Fare impacts and real-time train arrivals are not calculated.
