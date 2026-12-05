@@ -75,8 +75,11 @@ function LocationField({
 }) {
   const [query, setQuery] = useState(point.name),
     [focused, setFocused] = useState(false),
-    [results, setResults] = useState<Point[]>([]),
+    [matches, setMatches] = useState<{ query: string; places: Point[] } | null>(
+      null,
+    ),
     [message, setMessage] = useState("");
+  const results = matches?.query === query ? matches.places : [];
   const field = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setQuery(point.name);
@@ -84,7 +87,7 @@ function LocationField({
   }, [point, onDraftChange]);
   useEffect(() => {
     if (!focused || query === point.name || query.trim().length < 2) {
-      setResults([]);
+      setMatches(null);
       return;
     }
     const controller = new AbortController();
@@ -95,7 +98,7 @@ function LocationField({
         { signal: controller.signal },
       )
         .then((r) => {
-          setResults(r);
+          setMatches({ query, places: r });
           setMessage(r.length ? "" : "No matching address. Try a postal code.");
         })
         .catch((e) => {
@@ -164,9 +167,9 @@ function LocationField({
           role="listbox"
           aria-label={`${label} results`}
         >
-          {results.map((p) => (
+          {results.map((p, i) => (
             <button
-              key={`${p.lat}-${p.lng}`}
+              key={`${p.lat}-${p.lng}-${i}`}
               role="option"
               aria-selected={false}
               onMouseDown={(e) => e.preventDefault()}
