@@ -229,6 +229,16 @@ function App() {
     [returns, setReturns] = useState(true),
     [dwell, setDwell] = useState(3),
     [detours, setDetours] = useState<Input["detours"]>("transfers");
+  const [editing, setEditing] = useState(true);
+  const unavailable = useRef<Record<string, number>>({});
+  useEffect(() => {
+    try {
+      unavailable.current =
+        JSON.parse(localStorage.getItem("bcrsmap-unavailable") || "{}") || {};
+    } catch {
+      /* A local report also works within this session. */
+    }
+  }, []);
   const [plan, setPlan] = useState<Plan | null>(null),
     [selected, setSelected] = useState<Option | null>(null),
     [machines, setMachines] = useState<Machine[]>([]),
@@ -270,6 +280,7 @@ function App() {
     request.current?.abort();
     setLoading(false);
     setPlan(null);
+    setEditing(true);
     setMachineDetail(null);
     setMachines([]);
     setSelected(null);
@@ -283,12 +294,15 @@ function App() {
       .catch(() => setError("Start the Python backend to connect BCRSMap."));
   }, []);
   useEffect(() => {
-    const id = setInterval(() => setClock(Date.now()), 15000);
+    const tick = () => setClock(Date.now());
+    const id = setInterval(tick, 15000);
+    document.addEventListener("visibilitychange", tick);
     const changed = () => setOnline(navigator.onLine);
     window.addEventListener("online", changed);
     window.addEventListener("offline", changed);
     return () => {
       clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
       window.removeEventListener("online", changed);
       window.removeEventListener("offline", changed);
     };
@@ -332,6 +346,18 @@ function App() {
     setDetail(false);
     setMachineDetail(null);
     const payload = { ...currentInput.current!, ...overrides };
+    if (payload.nearest) {
+      setSelected(null);
+      setMachines([]);
+      setPlan(null);
+    }
+    const recentReports = Object.entries(unavailable.current)
+      .filter(([, until]) => until > Date.now())
+      .sort((a, b) => b[1] - a[1])
+      .map(([id]) => id);
+    payload.excluded = [
+      ...new Set([...payload.excluded, ...recentReports]),
+    ].slice(0, 30);
     try {
       localStorage.setItem(
         "bcrsmap-preferences",
@@ -349,6 +375,7 @@ function App() {
       });
       if (sequence !== version.current) return;
       setPlan(result);
+      setEditing(false);
       setSelected(result.options[0] || result.baseline);
       setMachines(result.machines);
       setClock(Date.now());
@@ -364,6 +391,7 @@ function App() {
         !(e instanceof DOMException && e.name === "AbortError")
       ) {
         setPlan(null);
+        setEditing(true);
         setSelected(null);
         setMachines([]);
         setError(
@@ -426,6 +454,39 @@ function App() {
         .querySelector(".detail-panel")
         ?.scrollIntoView({ block: "start" });
   }, [detail, selected]);
+  useEffect(() => {
+    if (!nearest || !machines.length) return;
+    const deadlines = machines
+      .flatMap((m) =>
+        [m.capacity, m.operating].flatMap((s) =>
+          [s.fetchedAt, s.websiteCheckedAt, s.sourceUpdatedAt]
+            .filter((t): t is number => t != null)
+            .map((t) => t + 120001),
+        ),
+      )
+      .filter((t) => t > clock);
+    if (!deadlines.length) return;
+    const id = setTimeout(
+      () => setClock(Date.now()),
+      Math.max(0, Math.min(...deadlines) - Date.now()),
+    );
+    return () => clearTimeout(id);
+  }, [nearest, machines, clock]);
+  const shownOptions = (plan?.options || []).filter(
+    (o) => !nearest || (o.machine && online && isFresh(o.machine, clock)),
+  );
+  const expiredNearest = nearest && !!plan && !shownOptions.length;
+  useEffect(() => {
+    if (
+      nearest &&
+      selected?.machine &&
+      (!online || !isFresh(selected.machine, clock))
+    ) {
+      setSelected(null);
+      setDetail(false);
+      setMachineDetail(null);
+    }
+  }, [nearest, selected, clock, online]);
   const selectedFresh = !selected?.machine || isFresh(selected.machine, clock);
   const addedMinutes = (option: Option) =>
     duration(option) - duration(plan!.baseline);
@@ -457,7 +518,12 @@ function App() {
         <strong>
           {duration(o)} <span>min</span>
         </strong>
-        <span>{o.reason}</span>
+        <span>
+          {o.reason}
+          {!nearest &&
+            o.legs.some((l) => l.mode === "RETURN") &&
+            ` · ${Math.round((o.legs.find((l) => l.mode === "RETURN")!.departure - o.departure) / 60000)} min to return`}
+        </span>
       </div>
       <RouteModes option={o} />
       <div className="machine-line">
@@ -490,7 +556,7 @@ function App() {
   );
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${plan && !editing ? "showing-results" : ""}`}>
       <header className="app-header">
         <a className="brand" href="/" aria-label="BCRSMap home">
           <span className="brand-icon">
@@ -521,7 +587,9 @@ function App() {
       <main className="workspace">
         <aside className="planner-panel">
           <div className="intro">
-            <h1>{nearest ? "Find a return machine" : "Plan your journey"}</h1>
+            <h1 className="visually-hidden">
+              {nearest ? "Find a return machine" : "Plan your journey"}
+            </h1>
             <div className="task-switch" aria-label="Planner">
               {["Plan a journey", "Nearest machine"].map((label, i) => (
                 <button
@@ -538,184 +606,197 @@ function App() {
               ))}
             </div>
           </div>
-          <section className="journey-form" aria-label="Plan your journey">
-            <div className="locations">
-              <LocationField
-                onDraftChange={draftOrigin}
-                label="From"
-                point={origin}
-                source={source}
-                onChange={(p) => {
-                  invalidate();
-                  setOrigin(p);
-                }}
-                onPin={() => setPicking("origin")}
-              />
+          {plan && !editing && (
+            <button className="edit-journey" onClick={() => setEditing(true)}>
+              <span>
+                <strong>{origin.name}</strong>
+                {!nearest && <small>To {destination.name}</small>}
+              </span>
+              <b>Edit search</b>
+            </button>
+          )}
+          {editing && (
+            <section className="journey-form" aria-label="Plan your journey">
+              <div className="locations">
+                <LocationField
+                  onDraftChange={draftOrigin}
+                  label="From"
+                  point={origin}
+                  source={source}
+                  onChange={(p) => {
+                    invalidate();
+                    setOrigin(p);
+                  }}
+                  onPin={() => setPicking("origin")}
+                />
+                {!nearest && (
+                  <>
+                    <div className="location-divider" />
+                    <LocationField
+                      onDraftChange={draftDestination}
+                      label="To"
+                      point={destination}
+                      source={source}
+                      onChange={(p) => {
+                        invalidate();
+                        setDestination(p);
+                      }}
+                      onPin={() => setPicking("destination")}
+                    />
+                    <button
+                      className="swap"
+                      title="Swap locations"
+                      aria-label="Swap locations"
+                      onClick={() => {
+                        invalidate();
+                        setOrigin(destination);
+                        setDestination(origin);
+                      }}
+                    >
+                      <ArrowDownUp size={16} />
+                    </button>
+                  </>
+                )}
+              </div>
+              <button className="location-shortcut" onClick={locate}>
+                <LocateFixed size={14} /> Use my current location
+              </button>
               {!nearest && (
                 <>
-                  <div className="location-divider" />
-                  <LocationField
-                    onDraftChange={draftDestination}
-                    label="To"
-                    point={destination}
-                    source={source}
-                    onChange={(p) => {
-                      invalidate();
-                      setDestination(p);
-                    }}
-                    onPin={() => setPicking("destination")}
-                  />
+                  <div
+                    className="mode-switch"
+                    aria-label="Transport preference"
+                  >
+                    {(Object.keys(modeNames) as Mode[]).map((m) => {
+                      const Icon = icons[m];
+                      return (
+                        <button
+                          key={m}
+                          aria-pressed={mode === m}
+                          className={mode === m ? "active" : ""}
+                          onClick={() => {
+                            invalidate();
+                            setMode(m);
+                          }}
+                        >
+                          <Icon size={19} />
+                          <span>{modeNames[m]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                   <button
-                    className="swap"
-                    title="Swap locations"
-                    aria-label="Swap locations"
+                    className={`return-toggle ${returns ? "enabled" : ""}`}
+                    role="switch"
+                    aria-checked={returns}
                     onClick={() => {
                       invalidate();
-                      setOrigin(destination);
-                      setDestination(origin);
+                      setReturns(!returns);
                     }}
                   >
-                    <ArrowDownUp size={16} />
+                    <span className="return-icon">
+                      <Recycle size={24} />
+                    </span>
+                    <span>
+                      <strong>Return containers</strong>
+                    </span>
+                    <span className="toggle-track">
+                      <i />
+                    </span>
                   </button>
+                  {returns && (
+                    <div className="preferences">
+                      <details>
+                        <summary>
+                          <Settings2 size={15} /> Options
+                          <ChevronDown size={15} />
+                        </summary>
+                        <label>
+                          <span>Transit interruptions</span>
+                          <div className="select-wrap">
+                            <select
+                              aria-label="Transit interruptions"
+                              value={detours}
+                              onChange={(e) => {
+                                invalidate();
+                                setDetours(e.target.value as Input["detours"]);
+                              }}
+                            >
+                              <option value="transfers">
+                                Include existing MRT–bus transfers
+                              </option>
+                              <option value="endpoints">
+                                Before or after transit only
+                              </option>
+                              <option value="rail">Allow rail stopovers</option>
+                              <option value="any">
+                                Allow bus and rail stopovers
+                              </option>
+                            </select>
+                            <ChevronDown size={16} />
+                          </div>
+                        </label>
+                        <label>
+                          <span>Time to return containers</span>
+                          <div className="select-wrap">
+                            <select
+                              aria-label="Return time allowance"
+                              value={dwell}
+                              onChange={(e) => {
+                                invalidate();
+                                setDwell(Number(e.target.value));
+                              }}
+                            >
+                              {[2, 3, 5, 10].map((n) => (
+                                <option value={n} key={n}>
+                                  {n} minutes
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown size={16} />
+                          </div>
+                        </label>
+                        <p>
+                          Walking and onward waiting are included. Bus
+                          interruptions receive a higher inconvenience penalty.
+                        </p>
+                      </details>
+                    </div>
+                  )}
                 </>
               )}
-            </div>
-            <button className="location-shortcut" onClick={locate}>
-              <LocateFixed size={14} /> Use my current location
-            </button>
-            {!nearest && (
-              <>
-                <div className="mode-switch" aria-label="Transport preference">
-                  {(Object.keys(modeNames) as Mode[]).map((m) => {
-                    const Icon = icons[m];
-                    return (
-                      <button
-                        key={m}
-                        aria-pressed={mode === m}
-                        className={mode === m ? "active" : ""}
-                        onClick={() => {
-                          invalidate();
-                          setMode(m);
-                        }}
-                      >
-                        <Icon size={19} />
-                        <span>{modeNames[m]}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <button
-                  className={`return-toggle ${returns ? "enabled" : ""}`}
-                  role="switch"
-                  aria-checked={returns}
-                  onClick={() => {
-                    invalidate();
-                    setReturns(!returns);
-                  }}
-                >
-                  <span className="return-icon">
-                    <Recycle size={24} />
-                  </span>
-                  <span>
-                    <strong>I have containers to return</strong>
-                    <small>Include a return point in my journey</small>
-                  </span>
-                  <span className="toggle-track">
-                    <i />
-                  </span>
-                </button>
-                {returns && (
-                  <div className="preferences">
-                    <details>
-                      <summary>
-                        <Settings2 size={15} /> Stopover preferences
-                        <ChevronDown size={15} />
-                      </summary>
-                      <label>
-                        <span>Transit interruptions</span>
-                        <div className="select-wrap">
-                          <select
-                            aria-label="Transit interruptions"
-                            value={detours}
-                            onChange={(e) => {
-                              invalidate();
-                              setDetours(e.target.value as Input["detours"]);
-                            }}
-                          >
-                            <option value="transfers">
-                              Include existing MRT–bus transfers
-                            </option>
-                            <option value="endpoints">
-                              Before or after transit only
-                            </option>
-                            <option value="rail">Allow rail stopovers</option>
-                            <option value="any">
-                              Allow bus and rail stopovers
-                            </option>
-                          </select>
-                          <ChevronDown size={16} />
-                        </div>
-                      </label>
-                      <label>
-                        <span>Time to return containers</span>
-                        <div className="select-wrap">
-                          <select
-                            aria-label="Return time allowance"
-                            value={dwell}
-                            onChange={(e) => {
-                              invalidate();
-                              setDwell(Number(e.target.value));
-                            }}
-                          >
-                            {[2, 3, 5, 10].map((n) => (
-                              <option value={n} key={n}>
-                                {n} minutes
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown size={16} />
-                        </div>
-                      </label>
-                      <p>
-                        Walking and onward waiting are included. Bus
-                        interruptions receive a higher inconvenience penalty.
-                      </p>
-                    </details>
-                  </div>
-                )}
-              </>
-            )}
-            <button
-              className="primary-button find-button"
-              onClick={() => search()}
-              disabled={
-                loading ||
-                !online ||
-                drafts.origin ||
-                (!nearest && drafts.destination)
-              }
-            >
-              {loading ? (
-                <RefreshCw size={18} className="spin" />
-              ) : (
-                <Search size={18} />
-              )}{" "}
-              {loading
-                ? "Finding routes…"
-                : nearest
-                  ? "Find nearest machine"
-                  : "Find my route"}
-            </button>
-            {(drafts.origin || (!nearest && drafts.destination)) && (
-              <p className="result-note">
-                Select a search result or place a map pin before planning.
-              </p>
-            )}
-            <div className="departure-note">
-              <Clock3 size={13} /> Leaving now · Singapore time
-            </div>
-          </section>
-          {!nearest && (
+              <button
+                className="primary-button find-button"
+                onClick={() => search()}
+                disabled={
+                  loading ||
+                  !online ||
+                  drafts.origin ||
+                  (!nearest && drafts.destination)
+                }
+              >
+                {loading ? (
+                  <RefreshCw size={18} className="spin" />
+                ) : (
+                  <Search size={18} />
+                )}{" "}
+                {loading
+                  ? "Finding routes…"
+                  : nearest
+                    ? "Find nearest machine"
+                    : "Find my route"}
+              </button>
+              {(drafts.origin || (!nearest && drafts.destination)) && (
+                <p className="result-note">
+                  Select a search result or place a map pin before planning.
+                </p>
+              )}
+              <div className="departure-note">
+                <Clock3 size={13} /> Leaving now · Singapore time
+              </div>
+            </section>
+          )}
+          {!nearest && editing && (
             <FamiliarRoutes
               origin={origin}
               destination={destination}
@@ -754,14 +835,26 @@ function App() {
                         : "Your journey"}
                   </h2>
                   <span>
-                    {plan.options.length
-                      ? `${plan.options.length} found`
+                    {shownOptions.length
+                      ? `${shownOptions.length} found`
                       : returns
                         ? "No match"
                         : "Ready"}
                   </span>
                 </div>
-                {(nearest || returns) && plan.options.map(routeCard)}
+                {(nearest || returns) && shownOptions.map(routeCard)}
+                {expiredNearest && (
+                  <div className="empty-state">
+                    <p>Machine status needs a fresh check.</p>
+                    <button
+                      className="primary-button"
+                      disabled={!online || loading}
+                      onClick={() => search()}
+                    >
+                      Check machines again
+                    </button>
+                  </div>
+                )}
                 {!nearest && returns && !plan.options.length && (
                   <div className="empty-state">
                     <Recycle size={26} />
@@ -824,7 +917,11 @@ function App() {
             <JourneyMap
               origin={origin}
               destination={nearest ? (selected?.machine ?? null) : destination}
-              machines={machines}
+              machines={
+                nearest
+                  ? machines.filter((m) => online && isFresh(m, clock))
+                  : machines
+              }
               clock={clock}
               online={online}
               selected={selected}
@@ -988,12 +1085,27 @@ function App() {
                     className="secondary-button"
                     disabled={loading}
                     onClick={() => {
-                      const ids = [...excluded, selected.machine!.id];
+                      const id = selected.machine!.id;
+                      unavailable.current = Object.fromEntries(
+                        Object.entries(unavailable.current).filter(
+                          ([, until]) => until > Date.now(),
+                        ),
+                      );
+                      unavailable.current[id] = Date.now() + 30 * 60000;
+                      try {
+                        localStorage.setItem(
+                          "bcrsmap-unavailable",
+                          JSON.stringify(unavailable.current),
+                        );
+                      } catch {
+                        /* Session still remembers the report. */
+                      }
+                      const ids = [...new Set([...excluded, id])].slice(-30);
                       setExcluded(ids);
                       search({ excluded: ids });
                     }}
                   >
-                    Machine unavailable? Find another
+                    Skip unavailable machine for 30 min
                   </button>
                 </div>
               )}

@@ -1791,3 +1791,152 @@ dialog.modal-backdrop::backdrop {
     top: 10px;
   }
 }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.intro {
+  padding: 12px 18px 8px;
+}
+.task-switch {
+  margin: 0;
+  padding: 2px;
+}
+.task-switch button {
+  padding: 8px 6px;
+}
+.journey-form,
+.results {
+  padding-left: 18px;
+  padding-right: 18px;
+}
+.location-field {
+  padding: 5px 9px;
+  gap: 8px;
+  min-height: 42px;
+}
+.location-field label {
+  gap: 1px;
+}
+.location-shortcut {
+  margin: 2px 0;
+  padding: 7px 0;
+}
+.mode-switch {
+  margin: 3px 0 8px;
+}
+.mode-switch button {
+  flex-direction: row;
+  justify-content: center;
+  padding: 7px 2px;
+  gap: 4px;
+}
+.mode-switch button svg {
+  width: 15px;
+}
+.return-toggle {
+  padding: 7px 10px;
+  gap: 7px;
+}
+.return-icon {
+  height: 24px;
+  width: 24px;
+}
+.return-icon svg {
+  width: 16px;
+}
+.preferences {
+  margin: 4px 0;
+}
+.preferences details {
+  padding: 0;
+}
+.preferences summary {
+  padding: 5px 0;
+}
+.find-button {
+  padding: 10px;
+  margin: 5px 0 0;
+}
+.departure-note {
+  margin-top: 4px;
+}
+.familiar {
+  margin: 4px 18px;
+}
+.results {
+  padding-top: 10px;
+}
+.results-heading {
+  margin-bottom: 8px;
+}
+.route-card {
+  padding: 10px 12px;
+  margin-bottom: 7px;
+}
+.route-card .card-title,
+.route-card .machine-line,
+.route-card .card-meta,
+.route-card .route-modes {
+  margin-top: 5px;
+}
+.route-card .availability {
+  margin-top: 6px;
+  padding-top: 5px;
+}
+.edit-journey {
+  display: flex;
+  width: calc(100% - 36px);
+  margin: 0 18px;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  gap: 10px;
+  background: #f4f7f5;
+  border: 1px solid #d8e4dc;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.edit-journey span {
+  min-width: 0;
+}
+.edit-journey strong,
+.edit-journey small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edit-journey b {
+  white-space: nowrap;
+  font-size: 12px;
+  color: #225c49;
+}
+@media (max-width: 900px) {
+  .app-header {
+    height: 45px;
+  }
+  .source-banner {
+    padding: 4px 12px;
+  }
+  .map-canvas {
+    height: clamp(145px, 23dvh, 200px);
+  }
+  .showing-results .map-canvas {
+    height: clamp(115px, 20dvh, 170px);
+  }
+  .app-shell:has(.journey-map.picking) .map-canvas {
+    height: 42dvh;
+  }
+  .route-card {
+    padding: 10px 12px;
+  }
+  .intro {
+    padding-top: 8px;
+  }
+}
