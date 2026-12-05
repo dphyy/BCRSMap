@@ -46,7 +46,7 @@ Later collector attempts hit search timeouts. The app retained the ten-minute or
 - Complete the ten-trip personal pilot and real return attempts from BUILD_PLAN.md. No physical journey has been performed by this agent.
 - Validate actual station exits, pedestrian barriers, transfer behaviour and fare implications before relying on intermediate stopovers.
 - Confirm effective OneMap account quotas and storage rights. Persistent address/route caching remains disabled.
-- Owner authentication and persistent hosting are required before remote deployment. Loopback local use is the current supported setup.
+- Confirm provider access from the deployed Render service. The container smoke test checks owner authentication, SQLite writes and browser startup.
 - Browser automation was a manual acceptance pass, not an unattended browser test suite. Offline installation and geolocation permission behaviour still need testing on the owner's phone.
 
 ## Recovery

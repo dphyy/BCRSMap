@@ -36,5 +36,5 @@ The BCRSTracking revision inspected was `e64a6ee5c5ecc9a5946d9b41940206dfddbf5aa
 - Machine coordinates are address estimates. Exact entrances, access restrictions and real pedestrian routes need physical validation.
 - Collection is bounded to nearby endpoint candidates, not an islandwide directory or exhaustive intermediate-stop search.
 - The website is not a supported third-party API. Layout stability, broad reuse/hosting permissions and operator update cadence remain unverified.
-- Local use is supported. Optional remote hosting requires owner authentication, HTTPS and persistent storage.
+- Local use is supported. The Render Free deployment uses owner authentication and HTTPS. Its local request counters last for the lifetime of the instance.
 - The owner pilot and actual return attempts remain outstanding; automated tests cannot establish physical access or arrival-time capacity.

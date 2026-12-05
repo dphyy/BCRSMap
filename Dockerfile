@@ -26,5 +26,5 @@ COPY backend/bcrsmap/ backend/bcrsmap/
 COPY backend/migrations/ backend/migrations/
 COPY --from=frontend /web/dist/ web/dist/
 EXPOSE 10000
-# Create the writable directory after the disk is mounted. Run the server and browser as planner.
+# Give the planner user a writable SQLite directory before starting the server.
 CMD ["sh", "-ec", "install -d -m 700 -o planner -g planner /var/data/bcrsmap; export HOME=/home/planner; exec setpriv --reuid=planner --regid=planner --init-groups uvicorn bcrsmap.main:app --app-dir backend --host 0.0.0.0 --port \"${PORT:-10000}\" --no-access-log"]

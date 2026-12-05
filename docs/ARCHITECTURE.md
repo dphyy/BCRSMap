@@ -12,7 +12,7 @@ Implemented prototype, 5 December 2026. Rate limits are conservative application
 | Map | Leaflet and OneMap tiles | Map rendering, route geometry and pin selection |
 | Checks | pytest, Ruff, TypeScript, ESLint, Prettier | Behaviour, types and code consistency |
 
-The backend serves the built frontend on the same origin. Development can use Vite's `/api` proxy. Provider secrets stay in Python. SQLite coordinates limits between processes sharing the same database on one host; it does not coordinate independent machines. Use one persistent backend for personal use.
+The backend serves the built frontend on the same origin. Development can use Vite's `/api` proxy. Provider secrets stay in Python. SQLite coordinates limits between processes sharing the same database on one host; it does not coordinate independent machines. Run one backend instance for personal use.
 
 ## Journey planning
 
@@ -59,6 +59,6 @@ Superseded browser requests are aborted and late responses ignored. Already runn
 
 Demo observations and routes are explicitly synthetic; source checks prevent mixing with live responses. Credentials, raw local probes, SQLite files and personal data are ignored by Git. Device storage holds the selected transport mode, saved journeys and temporary exclusions for machines the user reports unavailable. API responses are `no-store`; the service worker caches the static app shell only, never API responses or external tiles.
 
-Local development runs on loopback. The Render Blueprint deploys one Docker service behind HTTPS with HTTP Basic owner login and a persistent SQLite disk. The container requires an owner password at startup. Only the health endpoint is public.
+Local development runs on loopback. The Render Blueprint deploys one Docker service behind HTTPS with HTTP Basic owner login on the Free instance. SQLite uses the container filesystem, so spin-downs, restarts and redeploys reset its counters and observations. The container requires an owner password at startup. Only the health endpoint is public.
 
 Nearby points within 250 metres share one search. A journey checks the origin and destination first, followed by transfers and the first boarding stop. Each area gets its own finder page so results from two searches cannot mix. Collection gets 24 seconds for one area and up to 64 seconds for multiple areas. Completed areas remain usable after a later failure. Cached prior snapshots are never substituted after failure. The UI explains that checks cover a limited endpoint selection. Unrelated third-party XHR/fetch requests are blocked so analytics cannot consume provider slots.

@@ -63,12 +63,14 @@ A working local prototype is available. Physical access checks and an owner pilo
 
 ## Deploy your personal planner on Render
 
-The included Blueprint runs the Python API, React frontend and headless Chromium in one Docker service in Singapore. One 1 GB persistent disk stores SQLite request budgets and machine observations across service restarts.
+The included Blueprint runs the Python API, React frontend and headless Chromium in one Docker service in Singapore. It uses the Free instance on a Hobby workspace.
 
 1. In Render, choose **New → Blueprint**, connect your GitHub account, and select **dphyy/BCRSMap**, branch **main**. Use the root `render.yaml`.
 2. Enter your current `ONEMAP_TOKEN` when prompted. The Blueprint generates a separate `BCRSMAP_OWNER_PASSWORD` for the website login.
-3. Review the single 512 MB service and 1 GB disk, then apply the Blueprint. The expected base cost on Hobby is about US$7.25 per month before tax or usage fees. [Render pricing](https://render.com/pricing)
+3. Confirm the preview shows one **Free** web service with no disk, then apply the Blueprint.
 4. Once the service is **Live**, open its HTTPS address. Sign in as `owner` with the generated password from the service’s **Environment** tab.
 5. Try **Nearest machine** from a starting point of your choice, then plan a journey to Raffles Hall with returns enabled. Check live labels and opening hours on the cards. An ordinary route with a machine-check error indicates the hosted service could reach OneMap but could not complete the Return Right search.
+
+Render sleeps after 15 minutes without incoming traffic. The first visit after that can take about a minute. Spin-downs, restarts and redeploys clear SQLite machine observations and the planner’s daily request counters. Provider quotas still apply. Saved familiar routes stay in your browser. [Render Free limits](https://render.com/docs/free)
 
 The public `/api/health` endpoint confirms service startup. The planner and provider-backed API require the owner login. If OneMap rejects an expired token, replace it in Render and redeploy. For automatic token renewal, configure `ONEMAP_EMAIL` and `ONEMAP_PASSWORD` and clear `ONEMAP_TOKEN`. [Render Blueprints](https://render.com/docs/infrastructure-as-code)

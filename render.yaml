@@ -3,15 +3,10 @@ services:
     name: bcrsmap
     runtime: docker
     region: singapore
-    plan: 0.5c-512mb
+    plan: free
     branch: main
-    numInstances: 1
     healthCheckPath: /api/health
     autoDeployTrigger: checksPass
-    disk:
-      name: planner-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: ONEMAP_TOKEN
         sync: false

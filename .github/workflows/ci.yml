@@ -39,10 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the production image
         run: docker build -t bcrsmap-ci .
-      - name: Check the hosted app, persistent disk and browser
+      - name: Check the hosted app and browser with temporary storage
         run: |
           docker run -d --name planner --memory=512m -p 127.0.0.1:10000:10000 \
-            -v planner-data:/var/data -e BCRSMAP_OWNER_PASSWORD=ci-only bcrsmap-ci
+            -e BCRSMAP_OWNER_PASSWORD=ci-only bcrsmap-ci
           curl --fail --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 http://127.0.0.1:10000/api/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:10000/)" = 401
           curl -fsS -u owner:ci-only http://127.0.0.1:10000/ | grep -q 'id="root"'
