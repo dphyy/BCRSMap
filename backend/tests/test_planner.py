@@ -452,9 +452,10 @@ async def test_machine_without_direct_transit_uses_walk_at_endpoint(at_origin):
     origin, destination = demo.PLACES[:2]
     endpoint = origin if at_origin else destination
     machine = demo.machines()[0].model_copy(
-        update={"lat": endpoint.lat, "lng": endpoint.lng + 0.003}
+        update={"lat": endpoint.lat, "lng": endpoint.lng + 0.003, "source": "live"}
     )
     queried = []
+    baseline_departures = []
 
     async def machines():
         return [machine]
@@ -463,9 +464,18 @@ async def test_machine_without_direct_transit_uses_walk_at_endpoint(at_origin):
         queried.append((a.name, b.name, mode))
         if mode != "walk" and (a == machine or b == machine):
             raise ProviderError("no_route", "No transit itinerary for the machine pin")
-        return await demo.route(a, b, mode, departure, deadline)
+        if a == origin and b == destination and mode != "walk":
+            baseline_departures.append(departure)
+            if at_origin and len(baseline_departures) == 2:
+                raise ProviderError("no_route", "No departure at this instant")
+        route = await demo.route(a, b, mode, departure, deadline)
+        return route.model_copy(update={"source": "live"})
 
-    result = await plan(request(detours="endpoints"), route, machines)
+    req = PlanRequest(origin=origin, destination=destination, detours="endpoints")
+    result = await plan(req, route, machines)
+    if at_origin:
+        assert len(baseline_departures) == 3
+        assert baseline_departures[-1] == (baseline_departures[-2] // 60000 + 1) * 60000
     assert any(mode != "walk" and machine.name in (a, b) for a, b, mode in queried)
     (best,) = result.options
     assert best.machine == machine
@@ -494,3 +504,80 @@ async def test_short_trip_can_walk_when_neither_transit_departure_has_a_route():
     req = PlanRequest(origin=origin, destination=destination, mode="rail")
     result = await plan(req, router, machines)
     assert result.options and all(leg.mode in ("WALK", "RETURN") for leg in result.options[0].legs)
+
+
+async def test_closest_endpoint_machine_outside_shortlist_radius_can_still_be_reached():
+    origin, destination = demo.PLACES[:2]
+    # An isolated destination has one available machine about 1.8 km beyond it.
+    machine = demo.machines()[0].model_copy(
+        update={"lat": destination.lat - 0.016, "lng": destination.lng}
+    )
+
+    async def directory():
+        return [machine]
+
+    result = await plan(request(detours="endpoints"), demo.route, directory)
+    (best,) = result.options
+    assert best.id == machine.id and best.extra_boardings == 0
+    assert best.legs[-1].mode == "WALK" and best.legs[-1].destination == destination
+    limited = await plan(request(detours="endpoints", max_extra=1), demo.route, directory)
+    assert not limited.options
+
+
+async def test_tenth_endpoint_machine_is_tried_when_first_nine_are_closed_on_arrival():
+    from bcrsmap.models import Hours
+
+    early = demo.machines()[0]
+    # The first nine are reported operating but their published access hours cannot cover a return.
+    candidates = [
+        early.model_copy(
+            update={
+                "id": str(i),
+                "lng": early.lng + i * 0.00001,
+                "hours": Hours(open=0, close=0) if i < 9 else "always",
+            }
+        )
+        for i in range(10)
+    ]
+
+    async def machines():
+        return candidates
+
+    result = await plan(request(detours="endpoints", mode="walk"), demo.route, machines)
+    assert [option.id for option in result.options] == ["9"]
+
+
+async def test_better_ordinary_train_keeps_the_destination_return_in_the_same_search():
+    origin, destination, interchange = demo.PLACES[:3]
+    early, late = demo.machines()[::2][:2]
+
+    async def machines():
+        return [early, late]
+
+    async def router(start, end, mode, departure, deadline):
+        def leg(a, b, kind, begin, finish):
+            return Leg(
+                mode=kind,
+                origin=a,
+                destination=b,
+                departure=departure + begin * 60000,
+                arrival=departure + finish * 60000,
+                distance=200,
+                instruction=b.name,
+                path=[(a.lat, a.lng), (b.lat, b.lng)],
+            )
+
+        if mode == "walk":
+            legs = [leg(start, end, "WALK", 0, 1)]
+        elif start == early:
+            legs = [leg(start, end, "RAIL", 2, 10)]
+        else:
+            legs = [leg(start, interchange, "RAIL", 1, 10), leg(interchange, end, "RAIL", 11, 21)]
+        return Journey(legs=legs, departure=departure, arrival=legs[-1].arrival, source="demo")
+
+    result = await plan(request(detours="endpoints"), router, machines)
+    assert sum(leg.mode == "RAIL" for leg in result.baseline.legs) == 1
+    assert {o.id for o in result.options} == {early.id, late.id}
+    repaired = next(o for o in result.options if o.id == late.id)
+    assert repaired.extra_boardings == 0
+    assert [leg.mode for leg in repaired.legs][-3:] == ["WALK", "RETURN", "WALK"]

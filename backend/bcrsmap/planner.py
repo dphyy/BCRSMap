@@ -75,30 +75,30 @@ async def plan(
     if request.nearest:
         machines = await nearby([request.origin]) if nearby else await directory()
         return await nearest_plan(request, router, machines, departure, deadline, label_allows)
+
+    async def catchable_route(start, end, mode, ready, until):
+        try:
+            return await router(start, end, mode, ready, until)
+        except ProviderError as exc:
+            if exc.code != "no_route" or request.source != "live" or mode == "walk":
+                raise
+            next_minute = (ready // 60000 + 1) * 60000
+            later = await router(start, end, mode, next_minute, until)
+            return later.model_copy(update={"departure": ready})
+
     try:
-        baseline = await router(
+        baseline = await catchable_route(
             request.origin, request.destination, request.mode, departure, deadline
         )
     except ProviderError as exc:
-        if exc.code != "no_route" or request.source != "live" or request.mode == "walk":
+        if (
+            exc.code != "no_route"
+            or request.source != "live"
+            or request.mode == "walk"
+            or distance(request.origin, request.destination) > 1500
+        ):
             raise
-        # A departure near a timetable boundary can yield only a missed ride.
-        # Ask once for the next minute and include the wait in the comparison.
-        next_minute = (departure // 60000 + 1) * 60000
-        try:
-            later = await router(
-                request.origin, request.destination, request.mode, next_minute, deadline
-            )
-            baseline = later.model_copy(update={"departure": departure})
-        except ProviderError as later_error:
-            if (
-                later_error.code != "no_route"
-                or distance(request.origin, request.destination) > 1500
-            ):
-                raise
-            baseline = await router(
-                request.origin, request.destination, "walk", departure, deadline
-            )
+        baseline = await router(request.origin, request.destination, "walk", departure, deadline)
     if baseline.source != request.source or not allowed(baseline, request.mode):
         raise ProviderError(
             "invalid_response", "The provider returned an incompatible baseline route."
@@ -183,6 +183,7 @@ async def plan(
         )
     rejected: Counter = Counter()
     candidates = []
+    outside_corridor = []
 
     def approach_gap(machine):
         return min(
@@ -212,23 +213,19 @@ async def plan(
         )
         access_gap = approach_gap(machine)
         early = access_gap <= 120
-        if (
-            not early
-            and request.detours == "transfers"
-            and transfer_gap > 600
-            and request.mode != "walk"
-            and endpoint_distance > 1500
-        ):
-            continue
-        if not early and request.detours == "endpoints" and endpoint_distance > 1500:
-            continue
         # Existing baseline path supplies a cheap shortlist only, never walk validation.
         corridor = min(
             (distance(machine, leg.origin) for leg in baseline.legs), default=endpoint_distance
         )
         for leg in baseline.legs:
             corridor = min(corridor, path_distance(machine, leg.path))
-        if endpoint_distance > 1500 and corridor > 600:
+        along_route = (
+            early
+            or request.detours in {"rail", "any"}
+            or (request.detours == "transfers" and (request.mode == "walk" or transfer_gap <= 600))
+        )
+        if endpoint_distance > 1500 and (corridor > 600 or not along_route):
+            outside_corridor.append(machine)
             continue
         start_gap = distance(machine, request.origin)
         end_gap = distance(machine, request.destination)
@@ -278,8 +275,8 @@ async def plan(
         )
 
     async def walk_after_last_ride(machine):
-        if rides and baseline.legs[-1].mode == "WALK":
-            last = rides[-1]
+        last = next((leg for leg in reversed(baseline.legs) if leg.mode in RIDES), None)
+        if last and baseline.legs[-1].mode == "WALK":
             prefix = baseline.model_copy(
                 update={
                     "legs": baseline.legs[: baseline.legs.index(last) + 1],
@@ -330,7 +327,7 @@ async def plan(
                 back = await router(machine, request.origin, "walk", onward, deadline)
                 tail = depart_again(baseline, back.arrival)
                 if tail is None:
-                    tail = await router(
+                    tail = await catchable_route(
                         request.origin, request.destination, request.mode, back.arrival, deadline
                     )
                 second = join(back, tail)
@@ -444,19 +441,20 @@ async def plan(
 
     route_errors = set()
 
-    async def evaluate(machine: Machine):
+    async def evaluate(machine: Machine, *, endpoint_only=False):
         async with semaphore:
             if now_ms() >= deadline:
                 rejected["Search time limit reached"] += 1
                 return
             try:
                 try:
-                    candidate = await candidate_route(machine)
+                    candidate = await candidate_route(machine, via_endpoint=endpoint_only)
                 except ProviderError as exc:
                     # A transit query to a machine pin may have no usable itinerary.
                     # Keep the ordinary route and check a real walk out and back.
                     if (
-                        exc.code not in ("no_route", "preference")
+                        endpoint_only
+                        or exc.code not in ("no_route", "preference")
                         or min(
                             distance(machine, request.origin),
                             distance(machine, request.destination),
@@ -484,21 +482,55 @@ async def plan(
         await asyncio.gather(*(evaluate(machine) for machine in shortlist[start : start + 3]))
         if start >= 3 and len(output.options) >= 3:
             break
-    schedules = [baseline, *(without_return(candidate) for candidate in output.options)]
-    baseline = min(
-        (fastest_connection(j, schedules) for j in schedules), key=lambda j: (j.arrival, walking(j))
-    )
-    output.baseline = option(baseline, baseline)
-    # A slow candidate must not leave an earlier result labelled fresh after expiry.
-    still_eligible = []
-    for candidate in output.options:
+    if not output.options and outside_corridor and now_ms() + 3000 < deadline:
+        # The corridor radius is a search optimisation, not a user walking limit.
+        # Give the closest remaining verified pins at each end a routed walk.
+        fallback = {}
+        for point in (request.origin, request.destination):
+            for machine in sorted(outside_corridor, key=lambda m: distance(m, point))[:2]:
+                fallback[machine.id] = machine
+        await asyncio.gather(*(evaluate(m, endpoint_only=True) for m in fallback.values()))
+
+    def compare_schedules(ordinary, options):
+        schedules = [ordinary, *(without_return(candidate) for candidate in options)]
+        best = min(
+            (fastest_connection(j, schedules) for j in schedules),
+            key=lambda j: (j.arrival, boardings(j), walking(j)),
+        )
+        return best, schedules
+
+    def catchable_return(candidate, schedules):
         improved = fastest_connection(candidate, schedules)
         if boardings(improved) <= boardings(candidate) and sum(
             leg.mode == "BUS" for leg in improved.legs
         ) <= sum(leg.mode == "BUS" for leg in candidate.legs):
-            candidate = option(improved, baseline, candidate.machine, candidate.reason)
-        else:
-            candidate = option(candidate, baseline, candidate.machine, candidate.reason)
+            return improved
+        return candidate
+
+    original_boardings = boardings(baseline)
+    baseline, schedules = compare_schedules(baseline, output.options)
+    if request.detours in {"endpoints", "transfers"} and boardings(baseline) < original_boardings:
+        # An origin-side option may reveal a faster ordinary train. Rebuild
+        # endpoint walks against that train before rejecting their older schedules.
+        repair = [
+            o
+            for o in output.options
+            if boardings(catchable_return(o, schedules)) > boardings(baseline)
+            and min(distance(o.machine, request.origin), distance(o.machine, request.destination))
+            <= 1500
+        ]
+        if repair and now_ms() + 3000 < deadline:
+            replaced = {o.id for o in repair}
+            output.options = [o for o in output.options if o.id not in replaced]
+            await asyncio.gather(*(evaluate(o.machine, endpoint_only=True) for o in repair))
+            baseline, schedules = compare_schedules(baseline, output.options)
+    output.baseline = option(baseline, baseline)
+    # A slow candidate must not leave an earlier result labelled fresh after expiry.
+    still_eligible = []
+    for candidate in output.options:
+        candidate = option(
+            catchable_return(candidate, schedules), baseline, candidate.machine, candidate.reason
+        )
         if request.detours in {"endpoints", "transfers"} and candidate.extra_boardings:
             rejected["Would add a transit interruption"] += 1
             continue

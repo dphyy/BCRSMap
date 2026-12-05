@@ -25,9 +25,15 @@ In the final 390 × 844 mobile check, nearby search returned FairPrice Tampines 
 
 One cold Dhoby Ghaut–Bishan search returned its ordinary route after 56.7 seconds when machine availability could not be confirmed. A repeat returned three verified stopovers in 63 seconds, with FairPrice Finest Junction 8 first at +3.4 minutes. A separate nearby search returned CS Fresh Plaza Singapura first in 37.9 seconds. The official finder showed the other Plaza Singapura machine at SCARLETT as “Filling Fast”.
 
+## Endpoint route checks
+
+On 5 December 2026, authenticated Render checks exercised the default two-minute return allowance. The Bedok Mall to Paya Lebar Square rail search found verified stops both before boarding and after alighting. A separate nearest search placed FairPrice Finest Bedok Mall at the same mapped walking point as the origin. At the Hougang Mall destination, nearest search found FairPrice Finest Hougang Mall at 10 metres. When origin-area machines were explicitly excluded from the NEX to Hougang Mall journey, the planner returned three destination-side stops. FairPrice Finest Hougang Mall added two minutes on the North East Line. A HarbourFront Centre to VivoCity walking search included Resorts World Sentosa. A separate visit to the official finder showed the Bedok, Hougang and Sentosa machines as “In Operation” and FairPrice Xtra VivoCity as “Offline”. These observations are specific to the times checked. [Official Return Right finder](https://returnright.sg/p/find-my-nearest-rvm)
+
+Regression tests cover both ends of a transit journey when OneMap has no transit itinerary for the machine pin, missed onward departures, a short journey with walking access only, failure to resolve one endpoint, and a freshly checked area following a previous finder failure. Additional tests cover a machine beyond the initial 1.5 km radius and a tenth candidate when the first nine are closed on arrival, and a destination stop that needs rebuilding after an origin machine reveals a faster ordinary train.
+
 ## Automated
 
-- 86 Python rule, provider, planner and API tests passed, using synthetic fixtures and mock transports.
+- 100 Python rule, provider, planner and API tests passed, using synthetic fixtures and mock transports.
 - SQLite tests verify request coordination across two database connections, concurrency slots, budgets, shared cooldown and cache-miss deduplication.
 - Retry tests cover no 403 retry, 429 cooldown, escalating backoff, attempt accounting and malformed JSON.
 - Partial-feed tests preserve known metadata without treating missing observations as current availability. Failed refreshes retain metadata and do not renew status.
