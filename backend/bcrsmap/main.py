@@ -165,9 +165,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                         router,
                         directory,
                         nearby=nearby,
-                        label_allows=app.state.website.label_allows
-                        if nearby and payload.nearest
-                        else None,
+                        label_allows=app.state.website.label_allows if nearby else None,
                     )
                     if payload.source == "live" and not payload.nearest and payload.mode != "walk":
                         app.state.maps.remember_route(

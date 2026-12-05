@@ -221,27 +221,7 @@ async def test_later_search_failure_preserves_only_completed_current_cards(monke
         "status": "In Operation",
         "text": "Current machine In Operation",
     }
-    items = AsyncMock()
-    items.evaluate_all.return_value = [record]
-    dialog = AsyncMock()
-    dialog.inner_text.return_value = "Opening Hours: Mon - Sun: 24 Hrs Distance: 0.1 km"
-    badge = AsyncMock()
-    badge.inner_text.return_value = "In Operation"
-    dialog.locator = Mock(return_value=badge)
-    dialog.get_by_role = Mock(return_value=AsyncMock())
-    search = AsyncMock()
-    frame = Mock()
-    frame.locator.return_value = items
-    frame.get_by_role.side_effect = lambda role, **kwargs: {
-        "textbox": search,
-        "dialog": dialog,
-    }.get(role, AsyncMock())
-    no_address = AsyncMock()
-    no_address.count.return_value = 0
-    frame.get_by_text.return_value = no_address
     page = AsyncMock()
-    page.goto.return_value = SimpleNamespace(status=200)
-    page.frame_locator = Mock(return_value=frame)
     context = AsyncMock()
     context.on = Mock()
     context.new_page.side_effect = [page, ProviderError("unavailable", "Second search failed")]
@@ -252,14 +232,14 @@ async def test_later_search_failure_preserves_only_completed_current_cards(monke
         chromium=SimpleNamespace(launch=AsyncMock(return_value=browser))
     )
     monkeypatch.setattr(website, "async_playwright", lambda: runtime)
-    monkeypatch.setattr(website, "expect", lambda _: SimpleNamespace(to_be_enabled=AsyncMock()))
     store = Store()
     collector = website.WebsiteMachines(store, None)
-    started = now_ms()
+    record.update(checked_at=now_ms(), hours="Mon - Sun: 24 Hrs")
+    collector._read_area = AsyncMock(return_value=[record])
     cards = await collector._collect(["123456", "654321"])
     assert len(cards) == 1
     assert cards[0]["name"] == "Current machine"
-    assert cards[0]["checked_at"] >= started
+    assert cards[0]["checked_at"] == record["checked_at"]
     assert cards[0]["hours"] == "Mon - Sun: 24 Hrs"
     page.close.assert_awaited_once()
     browser.close.assert_awaited_once()
@@ -358,3 +338,107 @@ async def test_nearest_bypasses_both_journey_caches_and_fails_closed():
         await lookup.get(PLACES[:1], fresh=True)
     assert lookup._collect.await_count == 2
     store.close()
+
+
+async def test_provisional_badges_require_the_matching_bin_check_and_settled_list():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines, label_key
+
+    def reply(data, *, ok=True):
+        return SimpleNamespace(ok=ok, json=AsyncMock(return_value={"status": "ok", "data": data}))
+
+    def card(name, postal):
+        return {
+            "name": name,
+            "address": f"Test road, {postal}",
+            "access": "",
+            "status": "In Operation",
+        }
+
+    initial = [
+        card(name, 100000 + i)
+        for i, name in enumerate(
+            [
+                "Full bin",
+                "Usable bin",
+                "Failed check",
+                "Empty reading",
+                "Ambiguous",
+                "No check",
+                "Conflicting badge",
+            ]
+        )
+    ]
+    rows = [
+        dict(id=i, locationName=c["name"], postalCode=str(100000 + i), rvmOpeningHours="24 Hrs")
+        for i, c in enumerate(initial)
+    ]
+    rows.append({**rows[4], "id": 99})  # Two machines share the same identifying card text.
+    readings = {
+        0: reply([{"threshold_level": 100}]),
+        1: reply([{"threshold_level": 50}]),
+        2: reply([], ok=False),
+        3: reply([]),
+        4: reply([{"threshold_level": 30}]),
+        6: reply([{"threshold_level": 20}, {"threshold_level": 100}]),
+    }
+
+    async def nearby():
+        return reply(list(reversed(rows)))
+
+    items = AsyncMock()
+    page = AsyncMock()
+    page.goto.return_value.ok = True
+    pending = AsyncMock()
+    pending.__aenter__.return_value = SimpleNamespace(value=nearby())
+    page.expect_response = Mock(return_value=pending)
+    frame = Mock()
+    frame.get_by_role.return_value = AsyncMock()
+    frame.locator.return_value = items
+    page.frame_locator = Mock(return_value=frame)
+    settled = False
+
+    async def painted(_selector):
+        return [
+            {**c, "status": "Bin Full" if settled and i == 0 else c["status"]}
+            for i, c in enumerate(initial)
+        ]
+
+    items.evaluate_all.side_effect = painted
+
+    async def finish(_state, **kwargs):
+        nonlocal settled
+        gate = page.route.await_args.args[1]
+        for identifier, response in readings.items():
+            route = AsyncMock()
+            route.request.url = (
+                f"https://returnright.sg/px-api/locations/rvms/{identifier}/bin-status"
+            )
+            route.request.response.return_value = response
+            await gate(route)
+            if identifier == 4:
+                route.abort.assert_awaited_once()
+            else:
+                route.fallback.assert_awaited_once()
+        settled = True
+
+    page.wait_for_load_state.side_effect = finish
+
+    store = Store()
+    try:
+        result = await WebsiteMachines(store, None)._read_area(page, "123456")
+        assert [r["name"] for r in result] == ["Usable bin"]
+        assert [store.get(label_key(c))["status"] for c in initial] == [
+            "Bin Full",
+            "In Operation",
+            "Unknown",
+            "Unknown",
+            "Unknown",
+            "Unknown",
+            "Unknown",
+        ]
+    finally:
+        store.close()

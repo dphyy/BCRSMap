@@ -6,11 +6,10 @@ import logging
 import os
 import re
 import secrets
-from collections import Counter
 from urllib.parse import urlparse
 
 from playwright.async_api import Error as BrowserError
-from playwright.async_api import async_playwright, expect
+from playwright.async_api import async_playwright
 
 from .config import ROOT
 from .models import Hours, Machine, Observation, Point, ProviderError, distance, now_ms
@@ -79,7 +78,7 @@ def machine_from_card(card: dict, point: Point) -> Machine:
 
 
 def area_key(postal: str) -> str:
-    return "finder-area-v2:" + hashlib.sha256(postal.encode()).hexdigest()
+    return "finder-area-v3:" + hashlib.sha256(postal.encode()).hexdigest()
 
 
 def label_key(card):
@@ -89,11 +88,58 @@ def label_key(card):
     )
 
 
+CARD_LIST = r"""elements => elements.slice(0, 10).map(el => ({
+    name: el.querySelector('h5')?.innerText.trim() || '',
+    address: el.querySelector('p')?.innerText.trim() || '',
+    status: el.querySelector('.badge')?.innerText.trim() || '',
+    access: (el.querySelector('small')?.innerText || '').replace(/^Note:\s*/i, '').trim()
+}))"""
+
+
+async def successful_rows(response):
+    if not response or not response.ok:
+        return None
+    try:
+        body = await response.json()
+    except (ValueError, BrowserError):
+        return None
+    if isinstance(body, dict) and body.get("status") == "ok" and isinstance(body.get("data"), list):
+        return body["data"]
+    return None
+
+
+def usable_bin_readings(rows):
+    return bool(rows) and all(
+        isinstance(row, dict)
+        and type(row.get("threshold_level")) in (float, int)
+        and 0 <= row["threshold_level"] <= 100
+        for row in rows
+    )
+
+
+def match_locations(cards, rows):
+    matches = {}
+    for card in cards:
+        postals = re.findall(r"\b\d{6}\b", card["address"])
+        if not postals:
+            continue
+        possible = [
+            r
+            for r in rows
+            if isinstance(r, dict)
+            and r.get("locationName") == card["name"]
+            and str(r.get("postalCode")) == postals[-1]
+            and type(r.get("id")) is int
+        ]
+        if len(possible) == 1:
+            matches[(card["name"], card["address"])] = possible[0]
+    return matches
+
+
 class WebsiteMachines:
     def __init__(self, store: Store, maps: OneMap):
         self.store, self.maps = store, maps
         self.pending = {}
-        self.outcomes = Counter()
 
     def _release(self, request):
         entry = self.pending.pop(request, None)
@@ -102,7 +148,6 @@ class WebsiteMachines:
         return entry
 
     def _response(self, response):
-        self.outcomes[f"http_{response.status}"] += 1
         entry = self._release(response.request)
         if not entry:
             return
@@ -162,6 +207,93 @@ class WebsiteMachines:
             if acquired:
                 self._release(request)
 
+    async def _read_area(self, page, query):
+        # The finder paints "In Operation" from the location's running state,
+        # then updates the badge after a separate bin check for that machine.
+        bin_requests = {}
+        visible_ids = set()
+        selection_ready = asyncio.Event()
+
+        async def visible_bins_only(route):
+            await selection_ready.wait()
+            identifier = urlparse(route.request.url).path.split("/")[-2]
+            if identifier in visible_ids:
+                bin_requests[identifier] = route.request
+                await route.fallback()  # The shared provider limiter still applies.
+            else:
+                await route.abort()
+
+        await page.route(
+            "https://returnright.sg/px-api/locations/rvms/*/bin-status*", visible_bins_only
+        )
+        try:
+            response = await page.goto(FINDER, wait_until="domcontentloaded", timeout=15000)
+            if response and not response.ok:
+                raise ProviderError("unavailable", "The official finder could not be opened.")
+            frame = page.frame_locator('iframe[src*="/px/"]')
+            search = frame.get_by_role("textbox")
+            await search.fill(query, timeout=12000)
+            async with page.expect_response(
+                lambda r: r.url.split("?")[0] == "https://returnright.sg/px-api/locations/nearby",
+                timeout=16000,
+            ) as pending:
+                await search.press("Enter")
+            nearby = await pending.value
+            rows = await successful_rows(nearby)
+            if rows is None:
+                raise ProviderError("unavailable", "The finder could not confirm nearby locations.")
+            if not rows:
+                return []
+
+            items = frame.locator("li.rvm-list-item")
+            await items.first.wait_for(state="visible", timeout=5000)
+            initial = await items.evaluate_all(CARD_LIST)
+            matched = match_locations(initial, rows)
+            visible_ids.update(str(row["id"]) for row in matched.values())
+            selection_ready.set()
+            # The finder updates the list after its parallel bin requests settle.
+            # A quiet page alone is insufficient: validate the exact response for
+            # each card as well, including failed, aborted and missing responses.
+            await page.wait_for_load_state("networkidle", timeout=15500)
+            readings_by_id = {}
+            for identifier, request in list(bin_requests.items()):
+                readings_by_id[identifier] = await successful_rows(await request.response())
+            settled = await items.evaluate_all(CARD_LIST)
+            checked = now_ms()
+            cards = []
+            verified = 0
+            for card in settled:
+                location = matched.get((card["name"], card["address"]))
+                readings = readings_by_id.get(str(location["id"])) if location else None
+                valid = usable_bin_readings(readings)
+                if valid:
+                    verified += 1
+                if website_state(card["status"]) == "available" and (
+                    not valid or any(r["threshold_level"] == 100 for r in readings)
+                ):
+                    # A missing check or a full compartment contradicts a positive badge.
+                    card["status"] = "Unknown"
+                self.store.set(
+                    label_key(card),
+                    {"status": card["status"], "checked_at": checked},
+                    checked + 120000,
+                )
+                if valid and website_state(card["status"]) == "available":
+                    cards.append(
+                        {
+                            **card,
+                            "checked_at": checked,
+                            "hours": location.get("rvmOpeningHours") or "",
+                        }
+                    )
+            if not verified and any(website_state(c["status"]) == "unknown" for c in settled):
+                raise ProviderError(
+                    "unavailable", "Return Right could not confirm bin availability."
+                )
+            return cards
+        finally:
+            selection_ready.set()
+
     async def _collect(self, queries: list[str]) -> list[dict]:
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "data/local/browsers"))
         owner = secrets.token_hex(16)
@@ -170,7 +302,6 @@ class WebsiteMachines:
                 "busy", "Another machine search is running. Please try again shortly."
             )
         stage = "browser startup"
-        self.outcomes.clear()
         try:
             async with async_playwright() as playwright:
                 browser = await playwright.chromium.launch(headless=True)
@@ -185,125 +316,16 @@ class WebsiteMachines:
                         # another endpoint stalls; never reuse an earlier snapshot.
                         async with asyncio.timeout(24):
                             for query in queries:
-                                start_index = len(cards)
+                                stage = "waiting for confirmed machine labels"
                                 page = await context.new_page()
                                 try:
-                                    stage = "finder navigation"
-                                    response = await page.goto(
-                                        FINDER, wait_until="domcontentloaded", timeout=15000
+                                    completed = await self._read_area(page, query)
+                                    cards.extend(completed)
+                                    expires = (
+                                        min((c["checked_at"] for c in completed), default=now_ms())
+                                        + 120000
                                     )
-                                    if response and response.status in {401, 403, 429}:
-                                        raise ProviderError(
-                                            "unavailable",
-                                            "The official finder is not accepting website access right now.",
-                                        )
-                                    frame = page.frame_locator('iframe[src*="/px/"]')
-                                    search = frame.get_by_role("textbox")
-                                    stage = "search control"
-                                    await search.wait_for(state="visible", timeout=12000)
-                                    # A new page avoids retaining results from a previous failed search.
-                                    await search.fill(query)
-                                    await search.press("Enter")
-                                    stage = "search results"
-                                    items = frame.locator("li.rvm-list-item")
-                                    try:
-                                        # The finder performs several serialized API calls.
-                                        # Keep the outer 30s limit, but allow its initial
-                                        # search more than the per-request queue deadline.
-                                        await items.first.wait_for(state="visible", timeout=20000)
-                                    except BrowserError:
-                                        logger.warning(
-                                            "Website search state: input_disabled=%s cards=%s no_address=%s empty_area=%s",
-                                            await search.is_disabled(),
-                                            await items.count(),
-                                            await frame.get_by_text(
-                                                "No results found for this address/postal code.",
-                                                exact=True,
-                                            ).count(),
-                                            await frame.get_by_text(
-                                                "No RVMs found in your area", exact=True
-                                            ).count(),
-                                        )
-                                        logger.warning(
-                                            "Website request outcomes: %s; pending_hosts=%s",
-                                            dict(self.outcomes),
-                                            [
-                                                urlparse(request.url).hostname
-                                                for request in self.pending
-                                            ],
-                                        )
-                                        raise
-                                    await expect(search).to_be_enabled(timeout=12000)
-                                    if await frame.get_by_text(
-                                        "No results found for this address/postal code.", exact=True
-                                    ).count():
-                                        raise ProviderError(
-                                            "no_route",
-                                            "The official finder could not locate this address.",
-                                        )
-                                    records = await items.evaluate_all("""elements => elements.slice(0,10).map(el => ({
-                                        name: el.querySelector('h5')?.textContent?.trim() || '',
-                                        address: el.querySelector('p')?.textContent?.trim() || '',
-                                        status: el.querySelector('.badge')?.textContent?.trim() || '',
-                                        text: el.innerText
-                                    }))""")
-                                    checked = now_ms()
-                                    for record in records:
-                                        self.store.set(
-                                            label_key(record),
-                                            {"status": record["status"], "checked_at": checked},
-                                            checked + 120000,
-                                        )
-                                    # Search all ten displayed cards. A machine on the station walk
-                                    # may be farther from the search pin than three off-path machines.
-                                    for record in [
-                                        r
-                                        for r in records
-                                        if website_state(r["status"]) == "available"
-                                    ]:
-                                        if not record["name"] or not record["address"]:
-                                            continue
-                                        record["checked_at"] = checked
-                                        note = re.search(
-                                            r"Note:\s*(.*?)\s*In Operation",
-                                            record.pop("text"),
-                                            re.S,
-                                        )
-                                        record["access"] = note[1].strip() if note else ""
-                                        await frame.get_by_role(
-                                            "heading", name=record["name"], exact=True
-                                        ).click()
-                                        stage = "machine details"
-                                        dialog = frame.get_by_role("dialog")
-                                        await dialog.wait_for(state="visible")
-                                        text = await dialog.inner_text()
-                                        hours = re.search(
-                                            r"Opening Hours:\s*(.*?)\s*(?:Distance:|View on Map)",
-                                            text,
-                                            re.S,
-                                        )
-                                        record["hours"] = (
-                                            " ".join(hours[1].split()) if hours else ""
-                                        )
-                                        record["status"] = (
-                                            await dialog.locator(".badge").inner_text()
-                                        ).strip()
-                                        await dialog.get_by_role(
-                                            "button", name="", exact=True
-                                        ).click()
-                                        await dialog.wait_for(state="hidden")
-                                        record["checked_at"] = now_ms()
-                                        self.store.set(
-                                            label_key(record),
-                                            {
-                                                "status": record["status"],
-                                                "checked_at": record["checked_at"],
-                                            },
-                                            record["checked_at"] + 120000,
-                                        )
-                                        cards.append(record)
-                                    completed = cards[start_index:]
-                                    self.store.set(area_key(query), completed, checked + 120000)
+                                    self.store.set(area_key(query), completed, expires)
                                 finally:
                                     await page.close()
                     except (TimeoutError, BrowserError, ProviderError):
@@ -380,7 +402,7 @@ class WebsiteMachines:
 
         # Key the combined snapshot by the requested areas even if only one of
         # them completed. Repeating that search should not trigger a new browser.
-        key = "website-cards-v2:" + hashlib.sha256("\n".join(sorted(queries)).encode()).hexdigest()
+        key = "website-cards-v3:" + hashlib.sha256("\n".join(sorted(queries)).encode()).hexdigest()
         if fresh:
             # An explicit nearest search must observe the finder again, even if
             # a previous journey already cached this postal area's candidates.

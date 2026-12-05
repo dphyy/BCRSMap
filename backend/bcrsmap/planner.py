@@ -386,11 +386,16 @@ async def plan(
             rejected["Exceeds your extra-time limit"] += 1
             continue
         arrival = next(leg.departure for leg in candidate.legs if leg.mode == "RETURN")
+        if label_allows and not label_allows(candidate.machine):
+            rejected["Machine availability changed"] += 1
+            continue
         reason = eligibility(candidate.machine, now_ms(), arrival, request.dwell)
         if reason:
             rejected[reason] += 1
         else:
             still_eligible.append(candidate)
+    if label_allows:
+        output.machines = [m for m in output.machines if label_allows(m)]
     output.options = still_eligible
 
     def return_time(o):

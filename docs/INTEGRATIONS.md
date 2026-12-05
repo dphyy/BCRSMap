@@ -10,9 +10,9 @@ An expired explicitly supplied token produces an access error. Replace it locall
 
 ## Return Right website (default)
 
-Set `BCRS_SOURCE=website` (the default), run `make browsers`, and restart Python. Live website collection also needs OneMap credentials for postal lookup, address geocoding and routing. Chromium runs locally and reads the same public finder cards and detail dialogs a person can see. No login, browser challenge bypass or hidden token extraction is used.
+Set `BCRS_SOURCE=website` (the default), run `make browsers`, and restart Python. Live website collection also needs OneMap credentials for postal lookup, address geocoding and routing. Chromium runs the public finder locally. Its first paint can show an operating machine as available while bin checks are pending. The collector matches the displayed name and postal address to a unique finder machine ID, waits for the finder’s bin requests to settle, and reads the updated list badge. Missing or unsuccessful bin responses cannot establish availability.
 
-Collection happens only when planning a live journey with returns enabled. Up to ten nearby cards are considered per endpoint; at most three operating cards per endpoint have their details checked. A two-minute snapshot cache is keyed by nearby postal searches. Unknown labels/hours are excluded. The resulting candidate set is bounded and may miss other suitable machines.
+Nearest-machine searches request fresh labels. Return journeys can reuse verified finder areas for up to two minutes. Each search considers up to ten displayed cards per area and uses the opening hours supplied with the corresponding location. Unknown labels and hours are excluded. The resulting candidate set is bounded and may miss other suitable machines.
 
 The owner-defined interpretation is:
 
