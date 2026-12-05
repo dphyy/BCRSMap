@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import secrets
 import ssl
 from contextlib import asynccontextmanager
@@ -115,6 +116,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             "machinesReady": settings.machine_source == "website" or bool(settings.feed_url),
             "machineSource": settings.machine_source,
             "backend": "Python / FastAPI",
+            "revision": os.getenv("RENDER_GIT_COMMIT", "")[:12],
         }
 
     @app.get("/api/health")

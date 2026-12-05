@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from bcrsmap.demo import PLACES
 from bcrsmap.models import Observation, availability_reason, fresh, now_ms
@@ -356,7 +358,11 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
     from bcrsmap.website import WebsiteMachines, label_key
 
     def reply(data, *, ok=True):
-        return SimpleNamespace(ok=ok, json=AsyncMock(return_value={"status": "ok", "data": data}))
+        return SimpleNamespace(
+            ok=ok,
+            status=200 if ok else 503,
+            json=AsyncMock(return_value={"status": "ok", "data": data}),
+        )
 
     def card(name, postal):
         return {
@@ -387,11 +393,11 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
     rows.append({**rows[4], "id": 99})  # Two machines share the same identifying card text.
     readings = {
         0: reply([{"threshold_level": 100}]),
-        1: reply([{"threshold_level": 50}]),
+        1: reply([{"threshold_level": "50"}]),
         2: reply([], ok=False),
         3: reply([]),
         4: reply([{"threshold_level": 30}]),
-        6: reply([{"threshold_level": 20}, {"threshold_level": 100}]),
+        6: reply([{"threshold_level": 20}, {"threshold_level": "100"}]),
     }
 
     async def nearby():
@@ -409,7 +415,12 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
     page.frame_locator = Mock(return_value=frame)
     settled = False
 
+    dispatch = None
+
     async def painted(_selector):
+        nonlocal dispatch
+        if dispatch is None:
+            dispatch = asyncio.create_task(send_checks())
         return [
             {**c, "status": "Bin Full" if settled and i == 0 else c["status"]}
             for i, c in enumerate(initial)
@@ -417,8 +428,8 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
 
     items.evaluate_all.side_effect = painted
 
-    async def finish(_state, **kwargs):
-        nonlocal settled
+    async def send_checks():
+        await asyncio.sleep(0.01)
         gate = page.route.await_args.args[1]
         for identifier, response in readings.items():
             route = AsyncMock()
@@ -431,7 +442,11 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
                 route.abort.assert_awaited_once()
             else:
                 route.fallback.assert_awaited_once()
-        settled = True
+
+    async def finish(_state, **kwargs):
+        nonlocal settled
+        # The page can already be idle when initial cards are painted.
+        settled = dispatch.done()
 
     page.wait_for_load_state.side_effect = finish
 

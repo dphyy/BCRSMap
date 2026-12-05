@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import secrets
+from collections import Counter
 from urllib.parse import urlparse
 
 from playwright.async_api import Error as BrowserError
@@ -110,13 +111,19 @@ async def successful_rows(response):
     return None
 
 
+def bin_level(row):
+    value = row.get("threshold_level") if isinstance(row, dict) else None
+    if type(value) not in (int, float, str):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if 0 <= number <= 100 else None
+
+
 def usable_bin_readings(rows):
-    return bool(rows) and all(
-        isinstance(row, dict)
-        and type(row.get("threshold_level")) in (float, int)
-        and 0 <= row["threshold_level"] <= 100
-        for row in rows
-    )
+    return bool(rows) and all(bin_level(row) is not None for row in rows)
 
 
 def match_locations(cards, rows):
@@ -215,12 +222,15 @@ class WebsiteMachines:
         bin_requests = {}
         visible_ids = set()
         selection_ready = asyncio.Event()
+        requests_seen = asyncio.Event()
 
         async def visible_bins_only(route):
             await selection_ready.wait()
             identifier = urlparse(route.request.url).path.split("/")[-2]
             if identifier in visible_ids:
                 bin_requests[identifier] = route.request
+                if visible_ids <= bin_requests.keys():
+                    requests_seen.set()
                 await route.fallback()  # The shared provider limiter still applies.
             else:
                 await route.abort()
@@ -256,10 +266,20 @@ class WebsiteMachines:
             # The finder updates the list after its parallel bin requests settle.
             # A quiet page alone is insufficient: validate the exact response for
             # each card as well, including failed, aborted and missing responses.
+            if visible_ids:
+                # On a warm/idle page Playwright can report networkidle before
+                # the finder has dispatched its asynchronous bin requests.
+                try:
+                    await asyncio.wait_for(requests_seen.wait(), timeout=4)
+                except TimeoutError:
+                    pass  # Some locations might never issue a bin request.
             await page.wait_for_load_state("networkidle", timeout=15500)
             readings_by_id = {}
+            outcomes = Counter()
             for identifier, request in list(bin_requests.items()):
-                readings_by_id[identifier] = await successful_rows(await request.response())
+                response = await request.response()
+                outcomes[response.status if response else "failed"] += 1
+                readings_by_id[identifier] = await successful_rows(response)
             settled = await items.evaluate_all(CARD_LIST)
             checked = now_ms()
             cards = []
@@ -271,7 +291,7 @@ class WebsiteMachines:
                 if valid:
                     verified += 1
                 if website_state(card["status"]) == "available" and (
-                    not valid or any(r["threshold_level"] == 100 for r in readings)
+                    not valid or any(bin_level(r) == 100 for r in readings)
                 ):
                     # A missing check or a full compartment contradicts a positive badge.
                     card["status"] = "Unknown"
@@ -291,8 +311,26 @@ class WebsiteMachines:
                         }
                     )
             if not verified and any(website_state(c["status"]) == "unknown" for c in settled):
+                logger.warning(
+                    "Finder verification failed: cards=%d matched=%d bin_responses=%s",
+                    len(settled),
+                    len(matched),
+                    dict(outcomes),
+                )
+                if not matched:
+                    detail = "The listed machines could not be matched to their locations."
+                elif not bin_requests:
+                    detail = "The finder did not send bin checks for the listed machines."
+                elif 429 in outcomes:
+                    detail = "The finder is limiting bin checks. Try again later."
+                elif 403 in outcomes or 401 in outcomes:
+                    detail = "The finder denied this server’s bin checks."
+                elif 200 in outcomes:
+                    detail = "The finder supplied no usable bin readings."
+                else:
+                    detail = "The finder’s bin checks did not complete."
                 raise ProviderError(
-                    "unavailable", "Return Right could not confirm bin availability."
+                    "unavailable", f"Return Right could not confirm availability. {detail}"
                 )
             return cards
         finally:
