@@ -1,10 +1,29 @@
 # Prototype validation
 
-Local checks on 5 December 2026. These results do not establish actual machine availability or real-world journey quality.
+Local and hosted checks on 5 December 2026, Singapore time. Live results are snapshots. Physical access and machine capacity on arrival still require an on-site check.
+
+## Regional acceptance checks on Render
+
+On 5 December 2026 starting at 20:50 SGT, the hosted planner was exercised with four public search locations. Each nearest result below is the first option by routed walking distance. Each return result is the first recommended journey from a successful search. The time difference includes the three-minute return and any change in waiting time.
+
+| Search area | First nearby result | Return journey tested | First return option |
+| --- | --- | --- | --- |
+| Tampines Mall, 529510 | FairPrice Tampines Mall, 5 m | Tampines Mall to Pasir Ris MRT (EW1), rail only | FairPrice Tampines Mall, +3.2 min, East West Line |
+| Jurong Point, 648886 | 689 Jurong West Central 1, 241 m | Jurong Point to Pioneer Polyclinic, bus only | 689 Jurong West Central 1, +0 min, before bus 192 |
+| Walking test | Machine at the starting point, 0 m on OneMap’s walking network | Walking only | Machine at the starting point, +3.0 min |
+| Plaza Singapura, 238839 | CS Fresh Plaza Singapura, 325 m | Dhoby Ghaut to Bishan MRT, mixed transport | CS Fresh Plaza Singapura, +11.3 min, North South Line |
+
+**Finder comparison.** A separate browser session searched the same four postal codes on the official site. The displayed names, addresses and “In Operation” labels matched the four top recommendations. Additional checks included Century Square in Tampines labelled “Bin Full”, 60 Jurong West Central 3 labelled “Filling Fast” and another machine labelled “Offline”. None appeared in the corresponding successful recommendations. During the checks, 698C Jurong West Central 3 changed from “Filling Fast” to “In Operation”. The later western result matched a second finder check. The website and planner were observed at different times. [Official Return Right finder](https://returnright.sg/p/find-my-nearest-rvm)
+
+**Itinerary checks.** The successful nearby lists were ordered by walking distance. Returned journeys had chronological legs, respected the selected transport mode, stopped at the named machine for three minutes and arrived at or after their ordinary comparison. The address dropdown also passed a delayed-response browser regression check: editing the query immediately removed the previous options. A separate rail search with returns disabled produced an ordinary itinerary without a machine stop. In the walking test, a 0 m walking result means the endpoints snap to the same mapped walking point. The machine address and access note are available in the directions.
+
+**Failures and regression checks.** The first cold eastern journey kept its baseline but lost return options to a finder timeout. Initial eastern and western nearest lookups also failed. The revised collector reserves time to return completed areas, skips individual search points without postal matches and reports an exhausted application budget directly. A rail-only search initially found no catchable itinerary for the selected departure. The planner now checks the next minute once and includes the wait. At a 390 × 844 viewport, the mobile browser subsequently returned three rail itineraries via Tampines machines. The first card was visible without scrolling, the details opened and the document had no horizontal overflow. A following nearby refresh received HTTP 503. The collector now waits for the embedded map to settle after reading the bin responses, so unrelated traffic on the parent page cannot hold up a completed check. The nearest error view links to the official finder. Unit tests cover partial failures, unambiguous machine matching despite whitespace differences, the daily budget and the next-minute timetable comparison.
+
+Successful nearest API searches in this sample took approximately 38–42 seconds. OneMap and the public finder can still time out or change between searches. During deployment, two probes received non-JSON responses. Fresh capacity at arrival, indoor walking distances and on-site access were outside this software test.
 
 ## Automated
 
-- All 66 Python rule/provider/planner/API tests pass, using synthetic fixtures and HTTPX mock transports.
+- 86 Python rule, provider, planner and API tests passed, using synthetic fixtures and mock transports.
 - SQLite tests verify request coordination across two database connections, concurrency slots, budgets, shared cooldown and cache-miss deduplication.
 - Retry tests cover no 403 retry, 429 cooldown, escalating backoff, attempt accounting and malformed JSON.
 - Partial-feed tests preserve known metadata without treating missing observations as current availability. Failed refreshes retain metadata and do not renew status.
@@ -42,11 +61,11 @@ Later collector attempts hit search timeouts. The app retained the ten-minute or
 
 ## Remaining release checks
 
-- Extend live verification to real transit return journeys and repeated checks at different times. A supported feed with original source age and material-specific capacity remains preferable if available; website labels do not expose those fields.
+- Repeat the regional transit checks at other times of day. A supported feed with original source age and material-specific capacity remains preferable if available; website labels do not expose those fields.
 - Complete the ten-trip personal pilot and real return attempts from BUILD_PLAN.md. No physical journey has been performed by this agent.
 - Validate actual station exits, pedestrian barriers, transfer behaviour and fare implications before relying on intermediate stopovers.
 - Confirm effective OneMap account quotas and storage rights. Persistent address/route caching remains disabled.
-- Confirm provider access from the deployed Render service. The container smoke test checks owner authentication, SQLite writes and browser startup.
+- The hosted service reached OneMap and Return Right in the regional checks below. The container smoke test separately checks owner authentication, SQLite writes and browser startup.
 - Browser automation was a manual acceptance pass, not an unattended browser test suite. Offline installation and geolocation permission behaviour still need testing on the owner's phone.
 
 ## Recovery

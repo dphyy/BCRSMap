@@ -1,18 +1,20 @@
 # BCRSMap
 
-A personal Singapore journey planner with a **Python backend**. Compare an ordinary journey with a return stop, including extra time, walking and transit interruptions.
+Plan a trip through a Singapore Return Right machine, or find a machine you can walk to from your current location. The owner-only app runs on Render Free and also works locally. [Open BCRSMap](https://bcrsmap.onrender.com/)
 
 ## What works
 
 - FastAPI + SQLite backend; React/TypeScript + Leaflet frontend.
 - Live OneMap address search and ordinary mixed-transit, MRT/LRT, bus and walking routes.
-- Live return journeys using the official Return Right website: operating machines, access hours, timed detours and refresh. A real Raffles Hall–UTown walking journey has been verified.
+- Return-aware journeys check the official machine label, opening hours at estimated arrival, walking access and the onward connection. Each itinerary shows the ordinary journey for comparison.
 - Journey search includes existing MRT–bus transfers by default. Compare added minutes against the fastest catchable ordinary itinerary found.
-- Nearest machine search compares walking distances to available nearby machines. Familiar routes can be named and saved on this device.
+- Nearest machine searches check up to ten finder cards and show up to three eligible machines, sorted by OneMap walking distance. The finder’s distance order can differ, especially around malls with several entrances. Familiar routes can be named and saved on this device.
 - Shared provider rate limits, retry cooldowns, request budgets and machine caching.
 - Responsive web interface, map pins, keyboard search and installable app shell.
 
-**Website labels drive live availability:** “In Operation” is eligible; “Filling Fast” and “Bin Full” are excluded. The app reads rendered public cards in a local Chromium browser, checks published access hours, and routes to finder pins. Nearest searches and return journeys include a verified operating machine with no listed hours and flag it on the result. It shows website check time; the latest displayed label is treated as current, without inferring an exact capacity percentage. If a finder pin is missing, the app labels the geocoded address as an estimate. If collection fails, the ordinary route remains available with an explanation. An optional normalized feed is also supported; see [provider setup](docs/INTEGRATIONS.md).
+**Website labels drive live availability:** “In Operation” is eligible; “Filling Fast” and “Bin Full” are excluded. The Python server reads rendered public cards in Chromium, checks published access hours, and routes to finder pins. Nearest searches and return journeys include a verified operating machine with no listed hours and flag it on the result. It shows website check time; the latest displayed label is treated as current, without inferring an exact capacity percentage. If a finder pin is missing, the app labels the geocoded address as an estimate. If a journey lookup fails, the app can use other areas with verified labels or show the ordinary route with an explanation. A nearest-machine search needs a fresh check. An optional normalized feed is also supported; see [provider setup](docs/INTEGRATIONS.md).
+
+The hosted checks covered several public locations. Successful nearest searches took about 38–42 seconds on Render Free. See the [regional results and finder comparisons](docs/VALIDATION.md#regional-acceptance-checks-on-render).
 
 ## Run locally
 
@@ -59,7 +61,7 @@ Website cards expire two minutes after their earliest check, not two minutes aft
 - [Provider evidence and limitations](docs/FEASIBILITY.md)
 - [Decisions and open questions](docs/DECISIONS.md)
 
-A working local prototype is available. Physical access checks and an owner pilot remain outstanding. Website automation is not an officially supported data API; its layout or access rules can change.
+The hosted and local prototypes are available. The regional checks and their limitations are recorded in the [validation notes](docs/VALIDATION.md). Physical access checks and the owner pilot remain outstanding. Website automation is not an officially supported data API; its layout or access rules can change.
 
 ## Deploy your personal planner on Render
 

@@ -11,10 +11,10 @@ Updated 5 December 2026, Asia/Singapore. The owner requested Python during imple
 | M2 | Normalized feed adapter, freshness, eligibility, cache and shared limits implemented and tested. Website-label adapter and shared request budgets verified; an official telemetry feed remains unavailable. |
 | M3 | Baseline, endpoint returns, timed onward segments, mode filtering and ranking implemented. Live ordinary routing and a real Raffles Hall–UTown return-aware walking route verified. |
 | M4 | Responsive UI, map/search, cards, itinerary, refresh, fallback and late-response protection implemented. Browser QA recorded in VALIDATION.md. |
-| M5 | Local prototype available. Website-backed local prototype verified. Optional hosting and physical pilot remain pending; no real return attempt is claimed. |
+| M5 | Owner-authenticated Render Free deployment verified. The physical pilot remains open. |
 | M6 | Optional rail/bus stopovers implemented with synthetic tests. Real transfer/access and fare validation remain pending. |
 
-The deliverable is a local prototype, not a completed physical recycling pilot. The owner accepted the public website status labels as the availability basis on 5 December; the policy explicitly discloses unknown telemetry age. See [FEASIBILITY.md](FEASIBILITY.md) for evidence and remaining limitations. Optional hosting and the owner’s physical pilot remain release follow-ups rather than claims of completed agent work.
+The prototype runs locally and on Render. The owner accepted the public website status labels as the availability basis on 5 December; the policy explicitly discloses unknown telemetry age. See [FEASIBILITY.md](FEASIBILITY.md) for evidence and remaining limitations. Hosted acceptance results are recorded in [VALIDATION.md](VALIDATION.md). The owner’s physical pilot remains outstanding.
 
 ## Outcome and definition of success
 
@@ -41,10 +41,10 @@ This is a recommendation based on reported observations, not a reservation or gu
 - Mobile-first website with map and itinerary cards.
 - Returns before the first boarding or after the final alighting. Verify this topology rather than assuming a machine near an endpoint qualifies.
 - Departure now first; add scheduled departure only after provider timing is validated.
-- Default maximum added time of 10 minutes and return allowance of 3 minutes, both configurable assumptions pending user calibration.
+- A default return allowance of three minutes. The interface ranks by added time and interruption, with no required detour-time ceiling.
 - Exclude unknown, stale, full, faulty, closed or filling-fast machines from confident recommendations.
 - Store machine metadata and latest observations; save preferences and optional named places on the user's device.
-- An optional owner-only hosted pilot after local validation, with minimal application logs; local loopback operation is the supported initial setup.
+- Owner-only hosting on Render Free alongside the local loopback setup.
 
 ### Subsequent release
 

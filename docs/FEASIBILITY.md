@@ -21,7 +21,7 @@ The Python Playwright collector reads visible cards and detail dialogs through a
 - Return journey via the UTown Level 1 main-walkway machine: about 13 minutes, including the configured three-minute return allowance, with no extra boarding.
 - Status: Website reports In Operation; website check age shown; operator update time explicitly unknown.
 
-Opening the itinerary and refreshing the journey both worked. This verifies a real provider-backed software flow, not a physical return attempt. Three earlier collected records were subsequently compared against official cards and detail dialogs; see VALIDATION.md for names, times and the limits of that comparison. Real transit return journeys remain a broader validation follow-up.
+Opening the itinerary and refreshing the journey both worked. This verifies a real provider-backed software flow, not a physical return attempt. Three earlier collected records were subsequently compared against official cards and detail dialogs; see VALIDATION.md for names, times and the limits of that comparison. Later transit checks are recorded in [VALIDATION.md](VALIDATION.md).
 
 ## Historical direct-API failures
 
@@ -33,7 +33,7 @@ The BCRSTracking revision inspected was `e64a6ee5c5ecc9a5946d9b41940206dfddbf5aa
 
 - The website publishes qualitative labels, not a verified percentage or original telemetry timestamp. A recently read label may still reflect delayed operator data.
 - The owner's label interpretation permits recommendations but does not establish material-specific eligibility or capacity at arrival.
-- Machine coordinates are address estimates. Exact entrances, access restrictions and real pedestrian routes need physical validation.
+- The planner now uses the matched finder pin and labels a geocoded postal address as an estimate when the pin is missing. Exact entrances, access restrictions and real pedestrian routes need physical validation.
 - Collection is bounded to nearby endpoint candidates, not an islandwide directory or exhaustive intermediate-stop search.
 - The website is not a supported third-party API. Layout stability, broad reuse/hosting permissions and operator update cadence remain unverified.
 - Local use is supported. The Render Free deployment uses owner authentication and HTTPS. Its local request counters last for the lifetime of the instance.
