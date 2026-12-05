@@ -445,3 +445,52 @@ async def test_next_minute_transit_search_keeps_original_start_and_mode():
     assert result.baseline.departure == start
     assert result.baseline.arrival == later.arrival
     assert all(leg.departure >= later_start for leg in result.baseline.legs)
+
+
+@pytest.mark.parametrize("at_origin", [True, False])
+async def test_machine_without_direct_transit_uses_walk_at_endpoint(at_origin):
+    origin, destination = demo.PLACES[:2]
+    endpoint = origin if at_origin else destination
+    machine = demo.machines()[0].model_copy(
+        update={"lat": endpoint.lat, "lng": endpoint.lng + 0.003}
+    )
+    queried = []
+
+    async def machines():
+        return [machine]
+
+    async def route(a, b, mode, departure, deadline):
+        queried.append((a.name, b.name, mode))
+        if mode != "walk" and (a == machine or b == machine):
+            raise ProviderError("no_route", "No transit itinerary for the machine pin")
+        return await demo.route(a, b, mode, departure, deadline)
+
+    result = await plan(request(detours="endpoints"), route, machines)
+    assert any(mode != "walk" and machine.name in (a, b) for a, b, mode in queried)
+    (best,) = result.options
+    assert best.machine == machine
+    assert best.extra_boardings == 0
+    stop = next(i for i, leg in enumerate(best.legs) if leg.mode == "RETURN")
+    assert best.legs[stop - 1].destination.name == machine.name
+    assert best.legs[stop + 1].origin.name == machine.name
+    assert best.legs[-1].destination.name == destination.name
+    assert all(a.arrival <= b.departure for a, b in zip(best.legs, best.legs[1:]))
+
+
+async def test_short_trip_can_walk_when_neither_transit_departure_has_a_route():
+    origin = demo.PLACES[0]
+    destination = origin.model_copy(update={"lng": origin.lng + 0.002})
+    machine = demo.machines()[0].model_copy(update={"source": "live"})
+
+    async def machines():
+        return [machine]
+
+    async def router(a, b, mode, departure, deadline):
+        if mode != "walk":
+            raise ProviderError("no_route", "No transit itinerary")
+        route = await demo.route(a, b, mode, departure, deadline)
+        return route.model_copy(update={"source": "live"})
+
+    req = PlanRequest(origin=origin, destination=destination, mode="rail")
+    result = await plan(req, router, machines)
+    assert result.options and all(leg.mode in ("WALK", "RETURN") for leg in result.options[0].legs)

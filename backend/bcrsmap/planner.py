@@ -2,7 +2,7 @@ import asyncio
 from collections import Counter
 from typing import Awaitable, Callable
 
-from .comparison import RIDES, fastest_connection, without_return
+from .comparison import RIDES, depart_again, fastest_connection, without_return
 from .models import (
     Journey,
     Leg,
@@ -85,10 +85,20 @@ async def plan(
         # A departure near a timetable boundary can yield only a missed ride.
         # Ask once for the next minute and include the wait in the comparison.
         next_minute = (departure // 60000 + 1) * 60000
-        later = await router(
-            request.origin, request.destination, request.mode, next_minute, deadline
-        )
-        baseline = later.model_copy(update={"departure": departure})
+        try:
+            later = await router(
+                request.origin, request.destination, request.mode, next_minute, deadline
+            )
+            baseline = later.model_copy(update={"departure": departure})
+        except ProviderError as later_error:
+            if (
+                later_error.code != "no_route"
+                or distance(request.origin, request.destination) > 1500
+            ):
+                raise
+            baseline = await router(
+                request.origin, request.destination, "walk", departure, deadline
+            )
     if baseline.source != request.source or not allowed(baseline, request.mode):
         raise ProviderError(
             "invalid_response", "The provider returned an incompatible baseline route."
@@ -242,178 +252,233 @@ async def plan(
 
     # Give each part of the journey a chance even in a dense origin area.
     candidates.sort(key=lambda item: item[:3])
-    first_in_group = {}
+    groups = {}
     for *_, group, machine in candidates:
-        first_in_group.setdefault(group, machine)
-    first_ids = {m.id for m in first_in_group.values()}
-    shortlist = [*first_in_group.values(), *(m for *_, m in candidates if m.id not in first_ids)]
+        groups.setdefault(group, []).append(machine)
+    shortlist = [
+        group[index]
+        for index in range(max(map(len, groups.values()), default=0))
+        for group in groups.values()
+        if index < len(group)
+    ]
     semaphore = asyncio.Semaphore(2)
+
+    def join(first, second):
+        if (
+            first.source != request.source
+            or second.source != request.source
+            or second.departure < first.arrival
+        ):
+            raise ProviderError("invalid_response", "Invalid itinerary timing or source")
+        return Journey(
+            legs=first.legs + second.legs,
+            departure=first.departure,
+            arrival=second.arrival,
+            source=first.source,
+        )
+
+    async def walk_after_last_ride(machine):
+        if rides and baseline.legs[-1].mode == "WALK":
+            last = rides[-1]
+            prefix = baseline.model_copy(
+                update={
+                    "legs": baseline.legs[: baseline.legs.index(last) + 1],
+                    "arrival": last.arrival,
+                }
+            )
+            try:
+                walk = await router(last.destination, machine, "walk", last.arrival, deadline)
+                return join(prefix, walk)
+            except ProviderError as exc:
+                if exc.code != "no_route":
+                    raise
+        walk = await router(request.destination, machine, "walk", baseline.arrival, deadline)
+        return join(baseline, walk)
+
+    async def candidate_route(machine: Machine, *, via_endpoint=False):
+        near_start = distance(machine, request.origin) <= distance(machine, request.destination)
+        endpoint = (
+            min(distance(machine, request.origin), distance(machine, request.destination)) <= 700
+        )
+        transfer = min(
+            changes,
+            key=lambda pair: min(
+                distance(machine, pair[0].destination), distance(machine, pair[1].origin)
+            ),
+            default=None,
+        )
+        at_change = (
+            request.detours != "endpoints"
+            and transfer
+            and min(
+                distance(machine, transfer[0].destination),
+                distance(machine, transfer[1].origin),
+            )
+            <= 600
+        )
+        if not rides:
+            first_mode = second_mode = "walk"
+        elif request.detours in ("endpoints", "transfers") or endpoint:
+            first_mode = "walk" if near_start else request.mode
+            second_mode = request.mode if near_start else "walk"
+        else:
+            first_mode = second_mode = request.mode
+        if via_endpoint:
+            if near_start:
+                first = await router(request.origin, machine, "walk", departure, deadline)
+                onward = first.arrival + request.return_minutes * 60000
+                back = await router(machine, request.origin, "walk", onward, deadline)
+                tail = depart_again(baseline, back.arrival)
+                if tail is None:
+                    tail = await router(
+                        request.origin, request.destination, request.mode, back.arrival, deadline
+                    )
+                second = join(back, tail)
+            else:
+                first = await walk_after_last_ride(machine)
+                onward = first.arrival + request.return_minutes * 60000
+                second = await router(machine, request.destination, "walk", onward, deadline)
+        elif approach_gap(machine) <= 120 and rides:
+            # Follow the original first boarding when it is still catchable.
+            # Otherwise route from the station at the actual arrival time.
+            ride = rides[0]
+            first = await router(request.origin, machine, "walk", departure, deadline)
+            onward = first.arrival + request.return_minutes * 60000
+            access = await router(machine, ride.origin, "walk", onward, deadline)
+            if access.arrival <= ride.departure:
+                tail = baseline.legs[first_board:]
+                arrival = baseline.arrival
+            else:
+                connection = await router(
+                    ride.origin, request.destination, request.mode, access.arrival, deadline
+                )
+                if connection.source != request.source or connection.departure < access.arrival:
+                    raise ProviderError("invalid_response", "Invalid onward connection")
+                tail, arrival = connection.legs, connection.arrival
+            second = Journey(
+                legs=access.legs + tail,
+                departure=onward,
+                arrival=arrival,
+                source=access.source,
+            )
+        elif at_change:
+            left, right = transfer
+            approach = await router(left.destination, machine, "walk", left.arrival, deadline)
+            first = Journey(
+                legs=baseline.legs[: baseline.legs.index(left) + 1] + approach.legs,
+                arrival=approach.arrival,
+                departure=departure,
+                source=approach.source,
+            )
+            onward = first.arrival + request.return_minutes * 60000
+            access = await router(machine, right.origin, "walk", onward, deadline)
+            if access.arrival <= right.departure:
+                tail = baseline.legs[baseline.legs.index(right) :]
+                second = Journey(
+                    legs=access.legs + tail,
+                    departure=onward,
+                    arrival=baseline.arrival,
+                    source=access.source,
+                )
+            else:
+                second = await router(machine, request.destination, request.mode, onward, deadline)
+        else:
+            first = await router(request.origin, machine, first_mode, departure, deadline)
+            onward = first.arrival + request.return_minutes * 60000
+            second = await router(machine, request.destination, second_mode, onward, deadline)
+        if (
+            first.source != request.source
+            or second.source != request.source
+            or second.departure < onward
+        ):
+            raise ProviderError("invalid_response", "Invalid itinerary timing or source")
+        stop = Leg(
+            mode="RETURN",
+            origin=machine,
+            destination=machine,
+            departure=first.arrival,
+            arrival=onward,
+            distance=0,
+            instruction=f"Return containers at {machine.name}",
+            path=[(machine.lat, machine.lng)],
+        )
+        journey = Journey(
+            legs=[*first.legs, stop, *second.legs],
+            departure=departure,
+            arrival=second.arrival,
+            source=request.source,
+        )
+        if not allowed(journey, request.mode):
+            raise ProviderError("preference", "Transport preference not met")
+        reason = eligibility(machine, now_ms(), first.arrival, request.return_minutes)
+        if reason:
+            raise ProviderError("ineligible", reason)
+        interrupted = boardings(first) > 0 and boardings(second) > 0
+        added = max(0, boardings(journey) - boardings(baseline))
+        bus_added = sum(leg.mode == "BUS" for leg in journey.legs) > sum(
+            leg.mode == "BUS" for leg in baseline.legs
+        )
+        if request.detours == "transfers" and (added or (interrupted and not at_change)):
+            raise ProviderError("preference", "Would add a transit interruption")
+        if request.detours == "endpoints" and (interrupted or added):
+            raise ProviderError("preference", "Would add a transit interruption")
+        first_transit = [leg for leg in first.legs if leg.mode in ("RAIL", "BUS")]
+        second_transit = [leg for leg in second.legs if leg.mode in ("RAIL", "BUS")]
+        bus_at_stop = interrupted and (
+            first_transit[-1].mode == "BUS" or second_transit[0].mode == "BUS"
+        )
+        if request.detours == "rail" and interrupted and (bus_added or (added and bus_at_stop)):
+            raise ProviderError("preference", "Would add a bus interruption")
+        description = (
+            "Return before boarding"
+            if not boardings(first) and boardings(second)
+            else "Return after your last ride"
+            if boardings(first) and not boardings(second)
+            else "Return along your walk"
+            if not boardings(journey)
+            else "Return during a transfer"
+            if not added
+            else "Includes an extra transit stop"
+        )
+        return option(journey, baseline, machine, description)
+
+    route_errors = set()
 
     async def evaluate(machine: Machine):
         async with semaphore:
+            if now_ms() >= deadline:
+                rejected["Search time limit reached"] += 1
+                return
             try:
-                if now_ms() >= deadline:
-                    rejected["Search time limit reached"] += 1
-                    return
-                near_start = distance(machine, request.origin) <= distance(
-                    machine, request.destination
-                )
-                endpoint = (
-                    min(distance(machine, request.origin), distance(machine, request.destination))
-                    <= 700
-                )
-                transfer = min(
-                    changes,
-                    key=lambda pair: min(
-                        distance(machine, pair[0].destination), distance(machine, pair[1].origin)
-                    ),
-                    default=None,
-                )
-                at_change = (
-                    request.detours != "endpoints"
-                    and transfer
-                    and min(
-                        distance(machine, transfer[0].destination),
-                        distance(machine, transfer[1].origin),
-                    )
-                    <= 600
-                )
-                if (
-                    request.detours in ("endpoints", "transfers")
-                    or endpoint
-                    or request.mode == "walk"
-                ):
-                    first_mode = "walk" if near_start else request.mode
-                    second_mode = request.mode if near_start else "walk"
-                else:
-                    first_mode = second_mode = request.mode
-                if approach_gap(machine) <= 120 and rides:
-                    # Follow the original first boarding when it is still catchable.
-                    # Otherwise route from the station at the actual arrival time.
-                    ride = rides[0]
-                    first = await router(request.origin, machine, "walk", departure, deadline)
-                    onward = first.arrival + request.return_minutes * 60000
-                    access = await router(machine, ride.origin, "walk", onward, deadline)
-                    if access.arrival <= ride.departure:
-                        tail = baseline.legs[first_board:]
-                        arrival = baseline.arrival
-                    else:
-                        connection = await router(
-                            ride.origin, request.destination, request.mode, access.arrival, deadline
+                try:
+                    candidate = await candidate_route(machine)
+                except ProviderError as exc:
+                    # A transit query to a machine pin may have no usable itinerary.
+                    # Keep the ordinary route and check a real walk out and back.
+                    if (
+                        exc.code not in ("no_route", "preference")
+                        or min(
+                            distance(machine, request.origin),
+                            distance(machine, request.destination),
                         )
-                        if (
-                            connection.source != request.source
-                            or connection.departure < access.arrival
-                        ):
-                            return
-                        tail, arrival = connection.legs, connection.arrival
-                    second = Journey(
-                        legs=access.legs + tail,
-                        departure=onward,
-                        arrival=arrival,
-                        source=access.source,
-                    )
-                elif at_change:
-                    left, right = transfer
-                    approach = await router(
-                        left.destination, machine, "walk", left.arrival, deadline
-                    )
-                    first = Journey(
-                        legs=baseline.legs[: baseline.legs.index(left) + 1] + approach.legs,
-                        arrival=approach.arrival,
-                        departure=departure,
-                        source=approach.source,
-                    )
-                    onward = first.arrival + request.return_minutes * 60000
-                    access = await router(machine, right.origin, "walk", onward, deadline)
-                    if access.arrival <= right.departure:
-                        tail = baseline.legs[baseline.legs.index(right) :]
-                        second = Journey(
-                            legs=access.legs + tail,
-                            departure=onward,
-                            arrival=baseline.arrival,
-                            source=access.source,
-                        )
-                    else:
-                        second = await router(
-                            machine, request.destination, request.mode, onward, deadline
-                        )
-                else:
-                    first = await router(request.origin, machine, first_mode, departure, deadline)
-                    onward = first.arrival + request.return_minutes * 60000
-                    second = await router(
-                        machine, request.destination, second_mode, onward, deadline
-                    )
-                if (
-                    first.source != request.source
-                    or second.source != request.source
-                    or second.departure < onward
-                ):
-                    rejected["Invalid itinerary timing or source"] += 1
-                    return
-                stop = Leg(
-                    mode="RETURN",
-                    origin=machine,
-                    destination=machine,
-                    departure=first.arrival,
-                    arrival=onward,
-                    distance=0,
-                    instruction=f"Return containers at {machine.name}",
-                    path=[(machine.lat, machine.lng)],
-                )
-                journey = Journey(
-                    legs=[*first.legs, stop, *second.legs],
-                    departure=departure,
-                    arrival=second.arrival,
-                    source=request.source,
-                )
-                if not allowed(journey, request.mode):
-                    rejected["Transport preference not met"] += 1
-                    return
-                reason = eligibility(machine, now_ms(), first.arrival, request.return_minutes)
-                if reason:
-                    rejected[reason] += 1
-                    return
-                interrupted = boardings(first) > 0 and boardings(second) > 0
-                added = max(0, boardings(journey) - boardings(baseline))
-                bus_added = sum(leg.mode == "BUS" for leg in journey.legs) > sum(
-                    leg.mode == "BUS" for leg in baseline.legs
-                )
-                if request.detours == "transfers" and (added or (interrupted and not at_change)):
-                    rejected["Would add a transit interruption"] += 1
-                    return
-                if request.detours == "endpoints" and (interrupted or added):
-                    rejected["Would add a transit interruption"] += 1
-                    return
-                first_transit = [leg for leg in first.legs if leg.mode in ("RAIL", "BUS")]
-                second_transit = [leg for leg in second.legs if leg.mode in ("RAIL", "BUS")]
-                bus_at_stop = interrupted and (
-                    first_transit[-1].mode == "BUS" or second_transit[0].mode == "BUS"
-                )
-                if (
-                    request.detours == "rail"
-                    and interrupted
-                    and (bus_added or (added and bus_at_stop))
-                ):
-                    rejected["Would add a bus interruption"] += 1
-                    return
-                description = (
-                    "Return before boarding"
-                    if not boardings(first) and boardings(second)
-                    else "Return after your last ride"
-                    if boardings(first) and not boardings(second)
-                    else "Return along your walk"
-                    if not boardings(journey)
-                    else "Return during a transfer"
-                    if not added
-                    else "Includes an extra transit stop"
-                )
-                candidate = option(journey, baseline, machine, description)
+                        > 1500
+                    ):
+                        raise
+                    candidate = await candidate_route(machine, via_endpoint=True)
                 output.options.append(candidate)
             except ProviderError as exc:
                 rejected[exc.message] += 1
+                if exc.code not in ("no_route", "preference", "ineligible"):
+                    route_errors.add(exc.message)
 
-    for start in range(0, min(len(shortlist), 9), 3):
+    # If the normal shortlist yields nothing, try remaining endpoint cards
+    # (up to ten per end) while the original planning deadline allows.
+    preferred = shortlist[:9]
+    endpoints = {m.id for g in ("start", "destination") for m in groups.get(g, [])[:10]}
+    shortlist = preferred + [m for m in shortlist[9:] if m.id in endpoints]
+    for start in range(0, len(shortlist), 3):
+        if start >= 9 and output.options:
+            break
         if start and now_ms() + 3000 >= deadline:
             break
         await asyncio.gather(*(evaluate(machine) for machine in shortlist[start : start + 3]))
@@ -468,7 +533,11 @@ async def plan(
     output.options = output.options[:3]
     output.rejected = dict(rejected)
     output.checked_at = now_ms()
-    if not output.options:
+    if not output.options and (route_errors or now_ms() >= deadline):
+        output.notices.append(
+            "Some walking or onward directions could not be verified. Please retry."
+        )
+    elif not output.options:
         output.notices.append(
             "No verified return option meets these settings. Try a different stopover preference."
         )

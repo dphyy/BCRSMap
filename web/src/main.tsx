@@ -894,7 +894,7 @@ function App() {
                         ? "Your ordinary route is below. Try refreshing when the machine-status source is available."
                         : !config.machinesReady
                           ? "Your ordinary route is below. A verified machine-status feed is needed before we can recommend a return."
-                          : "No available machine fits these preferences. Try another starting point or stopover preference."}
+                          : "We couldn’t verify a complete journey through a return point. See the checks below for details."}
                     </p>
                   </div>
                 )}

@@ -103,10 +103,7 @@ def parse_route(
                     if raw_leg.get("legGeometry")
                     else [(a.lat, a.lng), (b.lat, b.lng)],
                 )
-                if (
-                    leg.departure < (legs[-1].arrival if legs else departure)
-                    or leg.arrival < leg.departure
-                ):
+                if (legs and leg.departure < legs[-1].arrival) or leg.arrival < leg.departure:
                     invalid = True
                 legs.append(leg)
             if invalid or not legs or itinerary["endTime"] < legs[-1].arrival:
@@ -114,7 +111,12 @@ def parse_route(
             journey = Journey(
                 legs=legs, departure=departure, arrival=itinerary["endTime"], source="live"
             )
-            if allowed(journey, mode):
+            if legs[0].departure < departure:
+                # The suggested access walk can start before the requested time.
+                # Shift the walk only if every scheduled boarding stays catchable.
+                journey.departure = legs[0].departure
+                journey = depart_again(journey, departure)
+            if journey is not None and allowed(journey, mode):
                 choices.append(journey)
         if not choices:
             raise ProviderError("no_route", "No route meets the selected transport preference.")

@@ -130,3 +130,20 @@ async def test_completed_plan_keeps_its_catchable_baseline_even_after_cache_evic
     cached = await provider.route(a, b, "rail", departure + 1000, departure + 60000)
     assert cached.arrival == journey.arrival
     assert cached.departure == departure + 1000
+
+
+def test_late_start_for_access_walk_is_allowed_only_if_the_bus_is_catchable():
+    a, b = [point.model_dump() for point in PLACES[:2]]
+    for point in (a, b):
+        point["lon"] = point.pop("lng")
+    walk = dict(mode="WALK", startTime=1000, endTime=31000, distance=30, to=b)
+    walk["from"] = a
+    bus = {**walk, "mode": "BUS", "startTime": 40000, "endTime": 120000}
+    raw = {"plan": {"itineraries": [{"endTime": 120000, "legs": [walk, bus]}]}}
+    result = parse_route(raw, PLACES[0], PLACES[1], "bus", 10000)
+    assert [(leg.departure, leg.arrival) for leg in result.legs] == [
+        (10000, 40000),
+        (40000, 120000),
+    ]
+    with pytest.raises(ProviderError, match="No route"):
+        parse_route(raw, PLACES[0], PLACES[1], "bus", 10001)
