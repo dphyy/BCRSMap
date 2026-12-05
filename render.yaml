@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: bcrsmap
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    branch: main
+    numInstances: 1
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    disk:
+      name: planner-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: ONEMAP_TOKEN
+        sync: false
+      - key: BCRSMAP_OWNER_PASSWORD
+        generateValue: true
+      - key: BCRS_SOURCE
+        value: website

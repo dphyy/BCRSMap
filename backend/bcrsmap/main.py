@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import json
 import secrets
@@ -44,15 +45,26 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
     app = FastAPI(title="BCRSMap", version="0.1.0", lifespan=lifespan)
 
+    owner_token = base64.b64encode(f"owner:{settings.owner_password}".encode())
+    allowed_origins = {settings.external_url} if settings.external_url else set()
+    if not settings.owner_password:
+        allowed_origins.update({"http://127.0.0.1:5173", "http://localhost:5173"})
+
     @app.middleware("http")
     async def request_controls(request: Request, call_next):
+        if settings.owner_password and request.url.path != "/api/health":
+            scheme, _, token = request.headers.get("authorization", "").partition(" ")
+            if scheme.lower() != "basic" or not secrets.compare_digest(token.encode(), owner_token):
+                return JSONResponse(
+                    {"message": "Sign in to use your personal planner."},
+                    status_code=401,
+                    headers={
+                        "WWW-Authenticate": 'Basic realm="BCRSMap"',
+                        "Cache-Control": "no-store",
+                    },
+                )
         origin = request.headers.get("origin")
-        # Same-origin UI and localhost development only. No permissive CORS.
-        if origin and origin not in {
-            str(request.base_url).rstrip("/"),
-            "http://127.0.0.1:5173",
-            "http://localhost:5173",
-        }:
+        if origin and origin != str(request.base_url).rstrip("/") and origin not in allowed_origins:
             return JSONResponse(
                 {"code": "forbidden", "message": "This request must come from BCRSMap."},
                 status_code=403,

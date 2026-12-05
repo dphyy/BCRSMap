@@ -79,3 +79,33 @@ def test_live_search_authenticates_without_disclosing_token(tmp_path):
         assert result.json()[0]["name"] == "ORCHARD MRT"
         assert "PRIVATE_TOKEN" not in result.text
         assert app.state.store.state("onemap")["count"] == 1
+
+
+def test_hosted_planner_requires_owner_login_for_ui_and_api(tmp_path):
+    app = create_app(
+        Settings(
+            owner_password="test-owner-password",
+            external_url="https://planner.example",
+            db_path=str(tmp_path / "test.db"),
+        )
+    )
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+        for path in ["/", "/api/config", "/api/search?q=Orchard"]:
+            assert client.get(path).status_code == 401
+        assert client.get("/api/config", auth=("owner", "wrong")).status_code == 401
+        response = client.get(
+            "/api/config",
+            headers={"Origin": "https://planner.example"},
+            auth=("owner", "test-owner-password"),
+        )
+        assert response.status_code == 200 and "test-owner-password" not in response.text
+
+
+def test_hosted_startup_requires_a_password(monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("BCRSMAP_OWNER_PASSWORD", "")
+    with pytest.raises(ValueError, match="OWNER_PASSWORD"):
+        Settings.load()
