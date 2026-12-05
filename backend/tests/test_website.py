@@ -465,3 +465,60 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
         ]
     finally:
         store.close()
+
+
+async def test_missing_transfer_postal_and_later_timeout_preserve_verified_area():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.models import ProviderError
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines, area_key
+
+    maps = AsyncMock()
+    maps.nearby_postal.side_effect = ["123456", ProviderError("no_route", "No postal"), "654321"]
+    store = Store()
+    collector = WebsiteMachines(store, maps)
+    card = {
+        "name": "Origin machine",
+        "address": "Test 123456",
+        "status": "In Operation",
+        "hours": "24 Hrs",
+        "checked_at": now_ms(),
+        "lat": 1.3,
+        "lng": 103.8,
+    }
+
+    async def incomplete(queries):
+        assert queries == ["123456", "654321"]
+        store.set(area_key(queries[0]), [card], card["checked_at"] + 120000)
+        raise TimeoutError()
+
+    collector._collect = incomplete
+    try:
+        result = await collector.get(PLACES[:3])
+        assert [m.name for m in result] == ["Origin machine"]
+        assert result[0].capacity.website_checked_at == card["checked_at"]
+    finally:
+        store.close()
+
+
+async def test_exhausted_finder_budget_stops_before_browser_launch(monkeypatch):
+    from unittest.mock import Mock
+
+    from bcrsmap import website
+    from bcrsmap.models import ProviderError
+    from bcrsmap.storage import Store
+
+    store = Store()
+    now = now_ms()
+    assert store.acquire("bcrs", 1000, 1, 500, now, now + 1000)
+    store.connection.execute("UPDATE provider_control SET count=500 WHERE key='bcrs'")
+    browser = Mock()
+    monkeypatch.setattr(website, "async_playwright", browser)
+    try:
+        with pytest.raises(ProviderError, match="daily BCRS request budget") as exc:
+            await website.WebsiteMachines(store, None)._collect(["123456"])
+        assert exc.value.code == "budget"
+        browser.assert_not_called()
+    finally:
+        store.close()

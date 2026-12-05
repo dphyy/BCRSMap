@@ -24,6 +24,26 @@ def retry_delay(value: str | None, now: int) -> int:
     return 30000
 
 
+def provider_limits(provider):
+    return (1000, 1, 500) if provider == "bcrs" else (500, 2, 300)
+
+
+def check_provider_limit(store, provider, now):
+    state = store.state(provider)
+    if state.get("cooldown", 0) > now:
+        raise ProviderError(
+            "rate_limited",
+            f"{provider.upper()} has requested a pause. Try again later.",
+            state["cooldown"] - now,
+        )
+    day = datetime.fromtimestamp(now / 1000, UTC).date().isoformat()
+    if state.get("day") == day and state["count"] >= provider_limits(provider)[2]:
+        raise ProviderError(
+            "budget",
+            f"The planner’s daily {provider.upper()} request budget has been reached. It resets at 08:00 Singapore time.",
+        )
+
+
 class Network:
     def __init__(self, store: Store, client: httpx.AsyncClient):
         self.store = store
@@ -33,7 +53,7 @@ class Network:
 
     async def json(self, provider: str, url: str, deadline: int | None = None, **kwargs):
         deadline = deadline or now_ms() + 20000
-        interval, concurrency, budget = (1000, 1, 500) if provider == "bcrs" else (500, 2, 300)
+        interval, concurrency, budget = provider_limits(provider)
         if self.queued >= 30:
             raise ProviderError("busy", "Too many requests are queued. Please try again shortly.")
         self.queued += 1
@@ -46,20 +66,7 @@ class Network:
                         raise ProviderError(
                             "deadline", "The provider took too long. Please try again."
                         )
-                    state = self.store.state(provider)
-                    if state.get("cooldown", 0) > now:
-                        raise ProviderError(
-                            "rate_limited",
-                            "The provider is cooling down. Please try again later.",
-                            state["cooldown"] - now,
-                        )
-                    if (
-                        state.get("day") == datetime.now(UTC).date().isoformat()
-                        and state.get("count", 0) >= budget
-                    ):
-                        raise ProviderError(
-                            "budget", "The personal daily request budget has been reached."
-                        )
+                    check_provider_limit(self.store, provider, now)
                     lease = now + 11000 + random.random()
                     if self.store.acquire(provider, interval, concurrency, budget, now, lease):
                         break

@@ -14,7 +14,7 @@ from playwright.async_api import async_playwright
 
 from .config import ROOT
 from .models import Hours, Machine, Observation, Point, ProviderError, distance, now_ms
-from .network import cached, retry_delay
+from .network import cached, check_provider_limit, provider_limits, retry_delay
 from .providers import OneMap
 from .storage import Store
 
@@ -189,17 +189,19 @@ class WebsiteMachines:
             # search activity to unrelated services in the collector browser.
             await route.abort()
             return
-        interval, concurrency, budget = (500, 2, 300) if provider == "onemap" else (1000, 1, 500)
+        interval, concurrency, budget = provider_limits(provider)
         failed_key = "website-denied:" + hashlib.sha256(request.url.encode()).hexdigest()
         deadline = now_ms() + 20000
         lease = 0.0
         acquired = False
         try:
             while now_ms() < deadline:
-                if (
-                    self.store.get(failed_key)
-                    or self.store.state(provider).get("cooldown", 0) > now_ms()
-                ):
+                try:
+                    check_provider_limit(self.store, provider, now_ms())
+                except ProviderError:
+                    await route.abort()
+                    return
+                if self.store.get(failed_key):
                     await route.abort()
                     return
                 # Waiting for a slot must not use up its lifetime.
@@ -339,12 +341,18 @@ class WebsiteMachines:
             selection_ready.set()
 
     async def _collect(self, queries: list[str]) -> list[dict]:
+        for provider in ("bcrs", "onemap"):
+            check_provider_limit(self.store, provider, now_ms())
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "data/local/browsers"))
         owner = secrets.token_hex(16)
         if not self.store.claim("website-browser", owner, now_ms() + 70000, now_ms()):
             raise ProviderError(
                 "busy", "Another machine search is running. Please try again shortly."
             )
+        # Include browser startup in the collection budget. Leave time for
+        # Chromium to exit and the planner to use already verified areas.
+        loop = asyncio.get_running_loop()
+        stop_at = loop.time() + (44 if len(queries) == 1 else 54)
         stage = "browser startup"
         try:
             async with async_playwright() as playwright:
@@ -358,8 +366,12 @@ class WebsiteMachines:
                     completed_areas = 0
                     last_error = None
                     try:
-                        async with asyncio.timeout(45 if len(queries) == 1 else 64):
+                        async with asyncio.timeout_at(stop_at):
                             for query in queries:
+                                if completed_areas and stop_at - loop.time() < 12:
+                                    break
+                                for provider in ("bcrs", "onemap"):
+                                    check_provider_limit(self.store, provider, now_ms())
                                 stage = "waiting for confirmed machine labels"
                                 page = await context.new_page()
                                 try:
@@ -379,6 +391,8 @@ class WebsiteMachines:
                     except (TimeoutError, BrowserError, ProviderError) as exc:
                         last_error = exc
                     if last_error and not completed_areas:
+                        for provider in ("bcrs", "onemap"):
+                            check_provider_limit(self.store, provider, now_ms())
                         raise last_error
                     return cards
                 finally:
@@ -421,11 +435,21 @@ class WebsiteMachines:
         for point in points:
             if not any(distance(point, existing) < 250 for existing in search_points):
                 search_points.append(point)
-        queries = list(
-            dict.fromkeys(
-                await asyncio.gather(*(self.maps.nearby_postal(p) for p in search_points))
+
+        async def postal(point):
+            try:
+                return await self.maps.nearby_postal(point)
+            except ProviderError as exc:
+                if exc.code != "no_route":
+                    raise
+                return None
+
+        postals = await asyncio.gather(*(postal(p) for p in search_points))
+        queries = list(dict.fromkeys(q for q in postals if q is not None))
+        if not queries:
+            raise ProviderError(
+                "no_route", "No nearby postal address was found for the machine search."
             )
-        )
 
         async def load_areas():
             cards = []
@@ -439,9 +463,13 @@ class WebsiteMachines:
             if missing:
                 try:
                     cards.extend(await self._collect(missing))
-                except ProviderError:
-                    if not cards:
+                except (ProviderError, TimeoutError):
+                    # An area is saved only after its bin checks finish. Recover
+                    # those results if a subsequent area or browser shutdown fails.
+                    finished = [self.store.get(area_key(q)) for q in missing]
+                    if not cards and all(area is None for area in finished):
                         raise
+                    cards.extend(card for area in finished if area for card in area)
             return cards
 
         # Key the combined snapshot by the requested areas even if only one of
