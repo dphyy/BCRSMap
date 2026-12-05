@@ -407,6 +407,10 @@ class WebsiteMachines:
                         for provider in ("bcrs", "onemap"):
                             check_provider_limit(self.store, provider, now_ms())
                         raise last_error
+                    if not cards and completed_areas < len(queries):
+                        raise ProviderError(
+                            "unavailable", "Some machine search areas could not be checked."
+                        )
                     return cards
                 finally:
                     await browser.close()
@@ -442,24 +446,29 @@ class WebsiteMachines:
             ) from exc
 
     async def _get(self, points: list[Point], *, fresh=False) -> list[Machine]:
-        # Nearby endpoints share a small search area. Avoid fetching substantially
-        # overlapping lists twice on short walks; the router still validates access.
+        # Distinct nearby endpoints can belong to different finder lists. Resolve
+        # both postals, then share identical searches and nearby transfer points.
         search_points = []
-        for point in points:
-            if not any(distance(point, existing) < 250 for existing in search_points):
+        for index, point in enumerate(points):
+            radius = 0 if index < 2 else 250
+            if not any(distance(point, existing) <= radius for existing in search_points):
                 search_points.append(point)
 
-        async def postal(point):
-            try:
-                return await self.maps.nearby_postal(point)
-            except ProviderError as exc:
-                if exc.code != "no_route":
-                    raise
-                return None
-
-        postals = await asyncio.gather(*(postal(p) for p in search_points))
-        queries = list(dict.fromkeys(q for q in postals if q is not None))
+        postals = await asyncio.gather(
+            *(self.maps.nearby_postal(p) for p in search_points), return_exceptions=True
+        )
+        queries = []
+        for postal in postals:
+            if isinstance(postal, ProviderError):
+                continue
+            if isinstance(postal, BaseException):
+                raise postal
+            if postal not in queries:
+                queries.append(postal)
         if not queries:
+            for error in postals:
+                if isinstance(error, ProviderError) and error.code != "no_route":
+                    raise error
             raise ProviderError(
                 "no_route", "No nearby postal address was found for the machine search."
             )
@@ -480,7 +489,7 @@ class WebsiteMachines:
                     # An area is saved only after its bin checks finish. Recover
                     # those results if a subsequent area or browser shutdown fails.
                     finished = [self.store.get(area_key(q)) for q in missing]
-                    if not cards and all(area is None for area in finished):
+                    if not cards and not any(finished) and any(area is None for area in finished):
                         raise
                     cards.extend(card for area in finished if area for card in area)
             return cards
@@ -493,18 +502,32 @@ class WebsiteMachines:
             # a previous journey already cached this postal area's candidates.
             cards = await self._collect(queries)
         else:
-            cards = await cached(
-                self.store,
-                key,
-                120000,
-                load_areas,
-                now_ms() + 67000,
-                valid_until=lambda rows: (
-                    min((r["checked_at"] for r in rows), default=now_ms()) + 120000
-                    if all(self.store.get(area_key(q)) is not None for q in queries)
-                    else now_ms() + 10000
-                ),
-            )
+            # A nearest search may have refreshed one area since a combined
+            # result (or its failure) was cached. Read those observations first.
+            current = [self.store.get(area_key(q)) for q in queries]
+            known_cards = [card for area in current if area for card in area]
+            if all(area is not None for area in current):
+                cards = known_cards
+            else:
+                try:
+                    cards = await cached(
+                        self.store,
+                        key,
+                        120000,
+                        load_areas,
+                        now_ms() + 67000,
+                        valid_until=lambda rows: (
+                            min((r["checked_at"] for r in rows), default=now_ms()) + 120000
+                            if all(self.store.get(area_key(q)) is not None for q in queries)
+                            else now_ms() + 10000
+                        ),
+                    )
+                except (ProviderError, TimeoutError):
+                    if not known_cards:
+                        raise
+                    cards = []
+                cards = [*cards, *known_cards]
+        location_errors = []
         result = {}
         semaphore = asyncio.Semaphore(2)
 
@@ -528,8 +551,12 @@ class WebsiteMachines:
                 postals = re.findall(r"\b\d{6}\b", card["address"])
                 if not postals:
                     return
-                async with semaphore:
-                    matches = await self.maps.search(postals[-1])
+                try:
+                    async with semaphore:
+                        matches = await self.maps.search(postals[-1])
+                except ProviderError as exc:
+                    location_errors.append(exc)
+                    return
                 if not matches:
                     return
                 machine = machine_from_card(card, matches[0])
@@ -537,6 +564,11 @@ class WebsiteMachines:
                 machine = machine_from_card(card, point, address_estimate=False)
             result[machine.id] = machine
 
-        unique = {(card["name"], card["address"]): card for card in cards}
+        unique = {
+            (card["name"], card["address"]): card
+            for card in sorted(cards, key=lambda card: card["checked_at"])
+        }
         await asyncio.gather(*(locate(card) for card in unique.values()))
+        if not result and location_errors:
+            raise location_errors[0]
         return list(result.values())

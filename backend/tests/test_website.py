@@ -210,7 +210,7 @@ async def test_nearby_endpoints_share_one_machine_search():
     collector._collect = AsyncMock(return_value=[])
     nearby = PLACES[0].model_copy(update={"lat": PLACES[0].lat + 0.001})
     assert await collector.get([PLACES[0], nearby]) == []
-    maps.nearby_postal.assert_awaited_once_with(PLACES[0])
+    assert maps.nearby_postal.await_count == 2
     collector._collect.assert_awaited_once_with(["123456"])
     store.close()
 
@@ -537,3 +537,66 @@ def test_rendered_heading_spacing_and_postal_leading_zero_match_one_machine():
     neighbour = {**row, "locationName": "Second machine in the building", "id": 76}
     assert match_locations([card], [row, neighbour]) == {(card["name"], card["address"]): row}
     assert not match_locations([card], [row, {**row, "id": 77}])
+
+
+async def test_nearby_destination_with_different_postal_survives_origin_lookup_failure():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.models import ProviderError
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines, area_key
+
+    origin = PLACES[0]
+    destination = origin.model_copy(update={"lng": origin.lng + 0.001})
+    maps = AsyncMock()
+    maps.nearby_postal.side_effect = [
+        ProviderError("deadline", "No origin postal in time"),
+        "123456",
+    ]
+    store = Store()
+    lookup = WebsiteMachines(store, maps)
+    card = dict(
+        name="Destination machine",
+        address="123456",
+        status="In Operation",
+        hours="24 Hrs",
+        checked_at=now_ms(),
+        lat=destination.lat,
+        lng=destination.lng,
+    )
+    store.set(area_key("123456"), [card], now_ms() + 120000)
+    try:
+        assert [m.name for m in await lookup.get([origin, destination])] == [card["name"]]
+    finally:
+        store.close()
+
+
+async def test_new_endpoint_observation_is_used_after_cached_journey_failure():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.models import ProviderError
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines, area_key
+
+    store = Store()
+    maps = AsyncMock()
+    maps.nearby_postal.side_effect = ["123456", "654321"] * 2
+    lookup = WebsiteMachines(store, maps)
+    lookup._collect = AsyncMock(side_effect=ProviderError("unavailable", "Finder unavailable"))
+    try:
+        with pytest.raises(ProviderError):
+            await lookup.get(PLACES[:2])
+        card = dict(
+            name="Freshly verified",
+            address="654321",
+            status="In Operation",
+            hours="24 Hrs",
+            checked_at=now_ms(),
+            lat=1.3,
+            lng=103.8,
+        )
+        store.set(area_key("654321"), [card], now_ms() + 120000)
+        assert [m.name for m in await lookup.get(PLACES[:2])] == [card["name"]]
+        assert lookup._collect.await_count == 1
+    finally:
+        store.close()
