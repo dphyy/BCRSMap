@@ -13,7 +13,7 @@ from playwright.async_api import Error as BrowserError
 from playwright.async_api import async_playwright
 
 from .config import ROOT
-from .models import Hours, Machine, Observation, Point, ProviderError, distance, now_ms
+from .models import Hours, Machine, Observation, Point, ProviderError, WeeklyHours, distance, now_ms
 from .network import cached, check_provider_limit, provider_limits, retry_delay
 from .providers import OneMap
 from .storage import Store
@@ -30,12 +30,46 @@ def website_state(label: str) -> str:
     }.get(" ".join(label.casefold().split()), "unknown")
 
 
-def website_hours(text: str) -> Hours | str:
+def website_hours(text: str) -> Hours | WeeklyHours | str:
     value = " ".join(text.casefold().replace("–", "-").split())
     if not value:
         return "unlisted"
-    # Only daily schedules are supported. Never turn unparsed hours into 24/7.
-    value = re.sub(r"^mon\s*-\s*sun\s*:\s*", "", value)
+    daily = daily_hours(re.sub(r"^mon\s*-\s*sun\s*:\s*", "", value))
+    if daily != "unknown":
+        return daily
+
+    weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    days = {}
+    holiday = None
+    for clause in re.split(r"[,;]", value):
+        match = re.fullmatch(r"\s*([a-z &-]+):\s*(.+)", clause)
+        if not match:
+            return "unknown"
+        window = daily_hours(match[2])
+        if window == "unknown" or isinstance(window, Hours) and window.close <= window.open:
+            return "unknown"
+        for group in match[1].split("&"):
+            group = group.strip()
+            if group == "ph":
+                if holiday is not None:
+                    return "unknown"
+                holiday = window
+                continue
+            bounds = [part.strip() for part in group.split("-")]
+            if len(bounds) > 2 or any(day not in weekdays for day in bounds):
+                return "unknown"
+            start, end = weekdays.index(bounds[0]), weekdays.index(bounds[-1])
+            for offset in range((end - start) % 7 + 1):
+                day = (start + offset) % 7
+                if day in days:
+                    return "unknown"
+                days[day] = window
+    if not days:
+        return "unknown"
+    return WeeklyHours(days=[days.get(i) for i in range(7)], holiday=holiday)
+
+
+def daily_hours(value: str) -> Hours | str:
     if value in {"24 hrs", "24 hours", "24 hr", "24/7"}:
         return "always"
     match = re.fullmatch(r"(\d{1,2}:\d{2}\s*(?:am|pm)?)\s*-\s*(\d{1,2}:\d{2}\s*(?:am|pm)?)", value)

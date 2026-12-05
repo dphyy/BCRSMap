@@ -62,7 +62,7 @@ def test_telemetry_still_requires_original_source_timestamp():
     "text,expected",
     [
         ("Mon - Sun: 24 Hrs", "always"),
-        ("Mon - Fri: 24 Hrs", "unknown"),
+        ("School holidays only", "unknown"),
         ("Unknown", "unknown"),
         ("Mon - Sun: 25:00 - 26:00", "unknown"),
     ],
@@ -137,7 +137,7 @@ async def test_cached_cards_preserve_check_time_and_skip_unusable_machines():
             {**card, "name": "Full machine", "status": "Bin Full"},
             {**card, "name": "Almost full", "status": "Filling Fast"},
             {**card, "name": "Unlisted hours", "hours": "", "lat": "1.35", "lng": "103.9"},
-            {**card, "name": "Unsupported schedule", "hours": "Mon - Wed: 24 Hrs"},
+            {**card, "name": "Unsupported schedule", "hours": "School holidays only"},
         ]
     )
     first = await collector.get(PLACES[:2])
@@ -600,3 +600,47 @@ async def test_new_endpoint_observation_is_used_after_cached_journey_failure():
         assert lookup._collect.await_count == 1
     finally:
         store.close()
+
+
+@pytest.mark.parametrize(
+    "day,hour,minute,allowed",
+    [(5, 22, 30, True), (5, 22, 59, False), (7, 22, 30, False), (7, 21, 58, True)],
+)
+def test_marina_machine_weekly_hours_cover_the_entire_stop(day, hour, minute, allowed):
+    from datetime import datetime, timedelta, timezone
+
+    from bcrsmap.models import open_throughout
+
+    card = dict(
+        name="Marina machine",
+        address="Test",
+        status="In Operation",
+        checked_at=now_ms(),
+        hours="Mon - Thu: 10:00 AM - 10:00 PM, Fri - Sun & PH: 10:00 AM - 11:00 PM",
+    )
+    machine = machine_from_card(card, PLACES[0])
+    arrival = datetime(2026, 12, day, hour, minute, tzinfo=timezone(timedelta(hours=8)))
+    assert open_throughout(machine, int(arrival.timestamp() * 1000), 2) is allowed
+
+
+def test_weekly_hours_require_unambiguous_days_and_times():
+    assert website_hours("Mon - Fri: 09:00 - 17:00, Fri - Sun: 10:00 - 12:00") == "unknown"
+    assert website_hours("Mon - Fri: 09:00 - 17:00, holidays by appointment") == "unknown"
+
+
+def test_weekday_only_schedule_has_no_weekend_access():
+    from datetime import datetime, timedelta, timezone
+
+    from bcrsmap.models import open_throughout
+
+    card = dict(
+        name="Weekday machine",
+        address="Test",
+        status="In Operation",
+        checked_at=now_ms(),
+        hours="Mon - Fri: 24 Hrs",
+    )
+    machine = machine_from_card(card, PLACES[0])
+    friday = datetime(2026, 12, 4, 12, tzinfo=timezone(timedelta(hours=8)))
+    assert open_throughout(machine, int(friday.timestamp() * 1000), 2)
+    assert not open_throughout(machine, int((friday + timedelta(days=1)).timestamp() * 1000), 2)

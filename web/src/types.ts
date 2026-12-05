@@ -9,11 +9,20 @@ export type Observation = {
   basis?: "telemetry" | "website";
   websiteCheckedAt?: number;
 };
+type DailyHours = { open: number; close: number };
 export type Machine = Point & {
   id: string;
   address: string;
   access: string;
-  hours: "always" | "unlisted" | "unknown" | { open: number; close: number };
+  hours:
+    | "always"
+    | "unlisted"
+    | "unknown"
+    | DailyHours
+    | {
+        days: (DailyHours | "always" | null)[];
+        holiday: DailyHours | "always" | null;
+      };
   operating: Observation;
   capacity: Observation;
   statusLabel?: string;

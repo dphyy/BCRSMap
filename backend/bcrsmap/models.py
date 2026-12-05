@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,11 +41,16 @@ class Hours(Model):
     close: int = Field(ge=0, le=1439)
 
 
+class WeeklyHours(Model):
+    days: list[Hours | Literal["always"] | None] = Field(min_length=7, max_length=7)
+    holiday: Hours | Literal["always"] | None = None
+
+
 class Machine(Point):
     id: str = Field(min_length=1, max_length=100)
     address: str = Field(max_length=500)
     access: str = Field(max_length=1000)
-    hours: Hours | Literal["always", "unlisted", "unknown"]
+    hours: Hours | WeeklyHours | Literal["always", "unlisted", "unknown"]
     operating: Observation
     capacity: Observation
     source: Source = "live"
@@ -168,6 +174,26 @@ def open_throughout(machine: Machine, arrival: int, dwell: int) -> bool:
     if machine.hours in ("unlisted", "unknown"):
         return False
     minute = (arrival / 60000 + 480) % 1440
+    if isinstance(machine.hours, WeeklyHours):
+        local = datetime.fromtimestamp(arrival / 1000, timezone(timedelta(hours=8)))
+        # Where the finder gives a PH exception, require the visit to fit both
+        # schedules since we do not have an official holiday calendar.
+        today = machine.hours.days[local.weekday()]
+        if today is None:
+            return False
+        for window in (today, machine.hours.holiday):
+            if window is not None and window != "always":
+                if not (window.open <= minute < window.close and minute + dwell <= window.close):
+                    return False
+        if minute + dwell > 1440:
+            # A 24-hour day can run into a different schedule after midnight.
+            tomorrow = machine.hours.days[(local.weekday() + 1) % 7]
+            return tomorrow == "always" or (
+                tomorrow is not None
+                and tomorrow.open == 0
+                and minute + dwell - 1440 <= tomorrow.close
+            )
+        return True
     length = (machine.hours.close - machine.hours.open) % 1440
     elapsed = (minute - machine.hours.open) % 1440
     return length > 0 and elapsed < length and elapsed + dwell <= length
