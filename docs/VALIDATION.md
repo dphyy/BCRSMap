@@ -60,3 +60,12 @@ On a journey to Kent Ridge, the ordinary route and three return options were eva
 A City Hall–Changi Village search combined the East West Line and bus 19 at Tampines. The app returned three Tampines One machines during the transfer with the same estimated arrival time as the ordinary route. Tests cover both transfer directions and a missed boarding in the timetable comparison.
 
 A browser check at 390 pixels wide confirmed that the map and planner stack vertically without horizontal overflow. A named familiar route persisted across reload and could be removed. Desktop map checks showed a Bus 167 label and a red NS label. All 72 Python tests passed along with the frontend checks and production build.
+
+## Render Free nearest-machine search
+
+On 5 December 2026 the hosted nearest-machine endpoint returned HTTP 503 for a nearby-machine search even though the official finder listed nearby machines. After updating the collector and its time limits, authenticated searches on the Render deployment returned walking routes in both areas checked:
+
+- The first search returned three machines (38.4 seconds including address lookup).
+- The second search returned a machine at the starting point (38.0 seconds including address lookup).
+
+Those results and timings describe individual live checks. Results depend on the current finder labels, opening hours and walking routes.
