@@ -165,7 +165,17 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
             try:
                 async with asyncio.timeout(47):
-                    return await plan(payload, router, directory)
+                    nearby = (
+                        app.state.website.get
+                        if settings.machine_source == "website" and payload.source == "live"
+                        else None
+                    )
+                    result = await plan(payload, router, directory, nearby=nearby)
+                    if payload.source == "live" and not payload.nearest and payload.mode != "walk":
+                        app.state.maps.remember_route(
+                            payload.origin, payload.destination, payload.mode, result.baseline
+                        )
+                    return result
             except TimeoutError as exc:
                 raise ProviderError(
                     "deadline", "Planning took too long. Please try again with fewer stopovers."

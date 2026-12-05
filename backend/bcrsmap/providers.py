@@ -1,11 +1,13 @@
 import asyncio
 import hashlib
 import re
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, ValidationError
 
+from .comparison import depart_again
 from .config import Settings
 from .models import Journey, Leg, Machine, Mode, Point, ProviderError, allowed, now_ms
 from .network import Network, cached
@@ -130,6 +132,30 @@ class OneMap:
         self._token = ""
         self._expires = 0
         self._token_lock = asyncio.Lock()
+        self._reads = OrderedDict()
+        self._pending = {}
+
+    async def _cached_read(self, key, ttl, loader):
+        hit = self._reads.get(key)
+        if hit and hit[0] > now_ms():
+            self._reads.move_to_end(key)
+            return hit[1]
+
+        async def load():
+            try:
+                value = await loader()
+                self._reads[key] = (now_ms() + ttl, value)
+                self._reads.move_to_end(key)
+                if len(self._reads) > 256:
+                    self._reads.popitem(last=False)
+                return value
+            finally:
+                self._pending.pop(key, None)
+
+        if key not in self._pending:
+            self._pending[key] = asyncio.create_task(load())
+            self._pending[key].add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        return await asyncio.shield(self._pending[key])
 
     async def token(self, deadline: int) -> str:
         if self.config.token:
@@ -137,7 +163,7 @@ class OneMap:
         if not self.config.email or not self.config.password:
             raise ProviderError(
                 "not_configured",
-                "Live routing needs OneMap credentials. You can explore the demo meanwhile.",
+                "Live routing needs OneMap credentials.",
             )
         async with self._token_lock:
             if self._token and self._expires > now_ms():
@@ -158,11 +184,27 @@ class OneMap:
             )
             return self._token
 
+    def remember_route(self, origin, destination, mode, journey):
+        key = ("schedule", origin.lat, origin.lng, destination.lat, destination.lng, mode)
+        self._reads[key] = (now_ms() + 30000, journey)
+        self._reads.move_to_end(key)
+        if len(self._reads) > 256:
+            self._reads.popitem(last=False)
+
     async def route(
         self, origin: Point, destination: Point, mode: Mode, departure: int, deadline: int
     ) -> Journey:
+        if mode != "walk":
+            hit = self._reads.get(
+                ("schedule", origin.lat, origin.lng, destination.lat, destination.lng, mode)
+            )
+            if hit and hit[0] > now_ms():
+                usable = depart_again(hit[1], departure)
+                if usable:
+                    return usable
         token = await self.token(deadline)
-        sg = datetime.fromtimestamp(departure / 1000, UTC) + timedelta(hours=8)
+        # OneMap accepts whole seconds. Round up so its earliest leg is catchable.
+        sg = datetime.fromtimestamp((departure + 999) // 1000, UTC) + timedelta(hours=8)
         params = {
             "start": f"{origin.lat},{origin.lng}",
             "end": f"{destination.lat},{destination.lng}",
@@ -172,16 +214,36 @@ class OneMap:
             "time": sg.strftime("%H:%M:%S"),
             "numItineraries": "3",
         }
-        raw = await self.network.json(
-            "onemap",
-            "https://www.onemap.gov.sg/api/public/routingsvc/route",
-            deadline,
-            params=params,
-            headers={"Authorization": token},
+        key = (
+            "route",
+            params["start"],
+            params["end"],
+            mode,
+            None if mode == "walk" else (params["date"], params["time"]),
         )
-        return parse_route(raw, origin, destination, mode, departure)
+        raw = await self._cached_read(
+            key,
+            300000 if mode == "walk" else 30000,
+            lambda: self.network.json(
+                "onemap",
+                "https://www.onemap.gov.sg/api/public/routingsvc/route",
+                deadline,
+                params=params,
+                headers={"Authorization": token},
+            ),
+        )
+        journey = parse_route(raw, origin, destination, mode, departure)
+        if mode != "walk":
+            self.remember_route(origin, destination, mode, journey)
+        return journey
 
     async def search(self, query: str) -> list[Point]:
+        query = query.strip()
+        return await self._cached_read(
+            ("search", query.casefold()), 300000, lambda: self._search(query)
+        )
+
+    async def _search(self, query: str) -> list[Point]:
         deadline = now_ms() + 20000
         token = await self.token(deadline)
         raw = await self.network.json(
@@ -204,6 +266,11 @@ class OneMap:
             ) from exc
 
     async def nearby_postal(self, point: Point) -> str:
+        return await self._cached_read(
+            ("postal", point.lat, point.lng), 300000, lambda: self._postal(point)
+        )
+
+    async def _postal(self, point: Point) -> str:
         deadline = now_ms() + 20000
         token = await self.token(deadline)
         raw = await self.network.json(

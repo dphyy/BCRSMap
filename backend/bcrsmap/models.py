@@ -76,11 +76,12 @@ class PlanRequest(Model):
     destination: Point
     mode: Mode = "mixed"
     returns: bool = True
-    max_extra: int = Field(default=10, ge=1, le=60)
+    max_extra: int | None = Field(default=None, ge=1, le=60)
     dwell: int = Field(default=3, ge=1, le=20)
-    detours: Literal["endpoints", "rail", "any"] = "endpoints"
+    detours: Literal["endpoints", "transfers", "rail", "any"] = "endpoints"
     departure: int | None = None
     source: Source = "demo"
+    nearest: bool = False
     excluded: list[str] = Field(default_factory=list, max_length=30)
 
 

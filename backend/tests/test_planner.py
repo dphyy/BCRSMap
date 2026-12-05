@@ -20,7 +20,7 @@ async def test_return_stop_dwell_and_onward_departure_are_consistent():
         assert option.legs[i].arrival - option.legs[i].departure == 180000
         assert option.legs[i + 1].departure >= option.legs[i].arrival
         assert option.extra_boardings == 0
-        assert option.extra_minutes <= 10
+        assert option.extra_minutes >= 0
 
 
 @pytest.mark.parametrize(
@@ -178,3 +178,64 @@ async def test_intermediate_boardings_respect_stopover_preference(detours, trave
     if accepted:
         assert result.options[0].extra_boardings == 1
         assert result.options[0].extra_minutes == 3
+
+
+def test_same_boarding_point_offers_bishan_connection_only_when_catchable():
+    from bcrsmap.comparison import depart_again, fastest_connection
+
+    origin, boarding_stop, bishan, marina, kent = demo.PLACES[:5]
+
+    def leg(mode, a, b, start, end):
+        return Leg(
+            mode=mode,
+            origin=a,
+            destination=b,
+            departure=start,
+            arrival=end,
+            distance=100,
+            instruction=b.name,
+            path=[],
+        )
+
+    access = leg("WALK", origin, boarding_stop, 0, 10)
+    slow = Journey(
+        source="live",
+        departure=0,
+        arrival=74,
+        legs=[access, leg("RAIL", boarding_stop, marina, 12, 52), leg("RAIL", marina, kent, 55, 74)],
+    )
+    fast = Journey(
+        source="live",
+        departure=0,
+        arrival=68,
+        legs=[leg("RAIL", boarding_stop, bishan, 11, 32), leg("RAIL", bishan, kent, 36, 68)],
+    )
+    best = fastest_connection(slow, [fast])
+    assert best.arrival == 68 and best.legs[1].destination == bishan
+    assert depart_again(best, 1).arrival == 68
+    assert depart_again(best, 2) is None
+    late = slow.model_copy(
+        update={"legs": [access.model_copy(update={"arrival": 12}), *slow.legs[1:]]}
+    )
+    assert fastest_connection(late, [fast]).arrival == 74
+
+
+async def test_nearest_uses_walking_distance_and_skips_full_machines():
+    a, b, full = demo.machines()[:3]
+    for m in (a, b, full):
+        m.operating.status = m.capacity.status = "available"
+        m.capacity.fill_percent = 5
+        m.hours = "always"
+    full.capacity.status = "full"
+
+    async def machines():
+        return [a, b, full]
+
+    async def walk(origin, dest, mode, departure, deadline):
+        assert mode == "walk" and dest.id != full.id
+        result = await demo.route(origin, dest, mode, departure, deadline)
+        result.legs[0].distance = 800 if dest.id == a.id else 400
+        return result
+
+    result = await plan(request(nearest=True), walk, machines)
+    assert [o.machine.id for o in result.options] == [b.id, a.id]
