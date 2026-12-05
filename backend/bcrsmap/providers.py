@@ -189,9 +189,10 @@ class OneMap:
         expires = now_ms() + 30000
         if improved:
             previous = self._reads.get(key)
-            if not previous or previous[1].arrival <= journey.arrival:
-                return
-            expires = previous[0]
+            if previous and previous[0] > now_ms():
+                usable = depart_again(previous[1], journey.departure)
+                if usable and usable.arrival <= journey.arrival:
+                    return
         self._reads[key] = (expires, journey)
         self._reads.move_to_end(key)
         if len(self._reads) > 256:

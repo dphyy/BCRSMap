@@ -241,7 +241,9 @@ async def test_nearest_uses_walking_distance_and_skips_full_machines():
     assert [o.machine.id for o in result.options] == [b.id, a.id]
 
 
-@pytest.mark.parametrize("incoming,outgoing", [("BUS", "RAIL"), ("RAIL", "BUS")])
+@pytest.mark.parametrize(
+    "incoming,outgoing", [("BUS", "RAIL"), ("RAIL", "BUS"), ("RAIL", "RAIL"), ("BUS", "BUS")]
+)
 async def test_machine_at_existing_transfer_keeps_the_catchable_connection(incoming, outgoing):
     a, b, change = demo.PLACES[:3]
     machine = demo.machines()[0].model_copy(
@@ -301,7 +303,7 @@ async def test_walk_to_first_station_has_priority_over_closer_destination_machin
     now = now_ms()
 
     async def nearby(points):
-        assert points[:2] == [a, station]
+        assert points[:2] == [a, b] and station in points
         return [*late, early]
 
     async def router(start, end, mode, departure, deadline):
@@ -373,7 +375,7 @@ async def test_nearest_compares_the_entire_finder_list_and_distinguishes_unliste
     candidates = [*near, closed, shortcut, same_block_full, missing, unsupported]
     lengths = {m.id: 700 for m in near}
     lengths.update({missing.id: 12, shortcut.id: 320, closed.id: 80})
-    assert eligibility(missing, now, now, 3)  # Future stopovers still require known access hours.
+    assert eligibility(missing, now, now, 3) is None
 
     async def directory():
         return candidates

@@ -24,6 +24,12 @@ from .models import (
 Route = Callable[..., Awaitable[Journey]]
 
 
+def planning_seconds(request: PlanRequest) -> int:
+    if request.source == "demo":
+        return 20
+    return 85 if request.returns and not request.nearest else 45
+
+
 def option(
     journey: Journey,
     baseline: Journey,
@@ -63,7 +69,7 @@ async def plan(
     label_allows: Callable[[Machine], bool] | None = None,
 ) -> Plan:
     departure = request.departure or now_ms()
-    deadline = now_ms() + (45000 if request.source == "live" else 20000)
+    deadline = now_ms() + planning_seconds(request) * 1000
     if request.nearest:
         machines = await nearby([request.origin]) if nearby else await directory()
         return await nearest_plan(request, router, machines, departure, deadline, label_allows)
@@ -121,17 +127,20 @@ async def plan(
         return output
     try:
         rides = [leg for leg in baseline.legs if leg.mode in RIDES]
-        changes = [
-            (left, right) for left, right in zip(rides, rides[1:]) if left.mode != right.mode
-        ]
+        changes = list(zip(rides, rides[1:]))
         first_board = next((i for i, leg in enumerate(baseline.legs) if leg.mode in RIDES), 0)
         approach_legs = baseline.legs[:first_board]
-        points = [request.origin]
+        points = [request.origin, request.destination]
+        if request.detours != "endpoints":
+            for left, right in changes:
+                points.extend((left.destination, right.origin))
         if approach_legs:
             points.append(rides[0].origin)
-        if request.detours != "endpoints":
-            points.extend(left.destination for left, _ in changes[:2])
-        points.append(request.destination)
+        if request.mode == "walk" and request.detours != "endpoints":
+            for leg in baseline.legs:
+                if len(leg.path) > 2 and leg.distance > 1500:
+                    lat, lng = leg.path[len(leg.path) // 2]
+                    points.append(request.origin.model_copy(update={"lat": lat, "lng": lng}))
         machines = await nearby(points) if nearby else await directory()
     except ProviderError as exc:
         output.availability_error = True
@@ -161,7 +170,7 @@ async def plan(
             continue
         # Hours must cover the eventual arrival, not necessarily the departure.
         reason = availability_reason(machine, now_ms())
-        if not reason and machine.hours in ("unlisted", "unknown"):
+        if not reason and machine.hours == "unknown":
             reason = "Access hours do not cover your return"
         if reason:
             rejected[reason] += 1
@@ -170,7 +179,11 @@ async def plan(
             distance(machine, request.origin), distance(machine, request.destination)
         )
         transfer_gap = min(
-            (distance(machine, left.destination) for left, _ in changes), default=float("inf")
+            (
+                min(distance(machine, left.destination), distance(machine, right.origin))
+                for left, right in changes
+            ),
+            default=float("inf"),
         )
         access_gap = approach_gap(machine)
         early = access_gap <= 120
@@ -178,6 +191,7 @@ async def plan(
             not early
             and request.detours == "transfers"
             and transfer_gap > 600
+            and request.mode != "walk"
             and endpoint_distance > 1500
         ):
             continue
@@ -191,18 +205,33 @@ async def plan(
             corridor = min(corridor, path_distance(machine, leg.path))
         if endpoint_distance > 1500 and corridor > 600:
             continue
-        candidates.append(
-            (
-                (0 if early else 1),
-                access_gap
-                if early
-                else endpoint_distance
-                if request.detours == "endpoints"
-                else min(endpoint_distance, transfer_gap, corridor + 300),
-                machine,
+        start_gap = distance(machine, request.origin)
+        end_gap = distance(machine, request.destination)
+        if early or start_gap <= min(transfer_gap, end_gap):
+            group = "start"
+        elif transfer_gap < end_gap and request.detours != "endpoints":
+            group = (
+                "transfer",
+                min(
+                    range(len(changes)),
+                    key=lambda i: min(
+                        distance(machine, changes[i][0].destination),
+                        distance(machine, changes[i][1].origin),
+                    ),
+                ),
             )
-        )
-    candidates.sort(key=lambda item: item[:2])
+        else:
+            group = "destination"
+        proximity = access_gap if early else min(endpoint_distance, transfer_gap, corridor + 300)
+        candidates.append((not early, proximity, machine.id, group, machine))
+
+    # Give each part of the journey a chance even in a dense origin area.
+    candidates.sort(key=lambda item: item[:3])
+    first_in_group = {}
+    for *_, group, machine in candidates:
+        first_in_group.setdefault(group, machine)
+    first_ids = {m.id for m in first_in_group.values()}
+    shortlist = [*first_in_group.values(), *(m for *_, m in candidates if m.id not in first_ids)]
     semaphore = asyncio.Semaphore(2)
 
     async def evaluate(machine: Machine):
@@ -219,12 +248,20 @@ async def plan(
                     <= 700
                 )
                 transfer = min(
-                    changes, key=lambda pair: distance(machine, pair[0].destination), default=None
+                    changes,
+                    key=lambda pair: min(
+                        distance(machine, pair[0].destination), distance(machine, pair[1].origin)
+                    ),
+                    default=None,
                 )
                 at_change = (
                     request.detours != "endpoints"
                     and transfer
-                    and distance(machine, transfer[0].destination) <= 600
+                    and min(
+                        distance(machine, transfer[0].destination),
+                        distance(machine, transfer[1].origin),
+                    )
+                    <= 600
                 )
                 if (
                     request.detours in ("endpoints", "transfers")
@@ -361,9 +398,12 @@ async def plan(
             except ProviderError as exc:
                 rejected[exc.message] += 1
 
-    await asyncio.gather(*(evaluate(machine) for _, _, machine in candidates[:3]))
-    if len(output.options) < 3 and now_ms() + 3000 < deadline:
-        await asyncio.gather(*(evaluate(machine) for _, _, machine in candidates[3:5]))
+    for start in range(0, min(len(shortlist), 9), 3):
+        if start and now_ms() + 3000 >= deadline:
+            break
+        await asyncio.gather(*(evaluate(machine) for machine in shortlist[start : start + 3]))
+        if start >= 3 and len(output.options) >= 3:
+            break
     schedules = [baseline, *(without_return(candidate) for candidate in output.options)]
     baseline = min(
         (fastest_connection(j, schedules) for j in schedules), key=lambda j: (j.arrival, walking(j))
@@ -406,6 +446,7 @@ async def plan(
             o.score + min(3, (return_time(o) - o.departure) / 60000 * 0.1),
             return_time(o),
             o.walk_minutes,
+            o.id,
         )
     )
     output.options = output.options[:3]
@@ -442,9 +483,7 @@ async def nearest_plan(request, router, machines, departure, deadline, label_all
         if (
             journey.source == request.source
             and allowed(journey, "walk")
-            and not eligibility(
-                machine, now_ms(), journey.arrival, request.dwell, allow_unlisted=True
-            )
+            and not eligibility(machine, now_ms(), journey.arrival, request.dwell)
         ):
             options.append(option(journey, journey, machine, "Walk to the return point"))
 
@@ -452,10 +491,10 @@ async def nearest_plan(request, router, machines, departure, deadline, label_all
     options = [
         o
         for o in options
-        if not eligibility(o.machine, now_ms(), o.arrival, request.dwell, allow_unlisted=True)
+        if not eligibility(o.machine, now_ms(), o.arrival, request.dwell)
         and (label_allows is None or label_allows(o.machine))
     ]
-    options.sort(key=lambda o: (sum(leg.distance for leg in o.legs), o.arrival))
+    options.sort(key=lambda o: (sum(leg.distance for leg in o.legs), o.arrival, o.id))
     if not options:
         if failures and len(failures) == len(candidates):
             raise failures[0]

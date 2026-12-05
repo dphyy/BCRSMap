@@ -230,7 +230,7 @@ async def test_later_search_failure_preserves_only_completed_current_cards(monke
     page = AsyncMock()
     context = AsyncMock()
     context.on = Mock()
-    context.new_page.side_effect = [page, ProviderError("unavailable", "Second search failed")]
+    context.new_page.return_value = page
     browser = AsyncMock()
     browser.new_context.return_value = context
     runtime = AsyncMock()
@@ -241,13 +241,15 @@ async def test_later_search_failure_preserves_only_completed_current_cards(monke
     store = Store()
     collector = website.WebsiteMachines(store, None)
     record.update(checked_at=now_ms(), hours="Mon - Sun: 24 Hrs")
-    collector._read_area = AsyncMock(return_value=[record])
+    collector._read_area = AsyncMock(
+        side_effect=[[record], ProviderError("unavailable", "Second search failed")]
+    )
     cards = await collector._collect(["123456", "654321"])
     assert len(cards) == 1
     assert cards[0]["name"] == "Current machine"
     assert cards[0]["checked_at"] == record["checked_at"]
     assert cards[0]["hours"] == "Mon - Sun: 24 Hrs"
-    page.close.assert_awaited_once()
+    assert page.close.await_count == 2
     browser.close.assert_awaited_once()
     assert store.claim("website-browser", "next", now_ms() + 1000, now_ms())
     store.close()

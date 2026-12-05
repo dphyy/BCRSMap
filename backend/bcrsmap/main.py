@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import ROOT, Settings
 from .models import PlanRequest, ProviderError, now_ms
 from .network import Network
-from .planner import plan
+from .planner import plan, planning_seconds
 from .providers import Machines, OneMap
 from .storage import Store
 from .website import WebsiteMachines
@@ -141,7 +141,8 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             raise ProviderError(
                 "busy", "A few journeys are already being planned. Please wait a moment."
             )
-        lease = now_ms() + 50000 + secrets.randbelow(1000) / 1000
+        timeout = planning_seconds(payload) + 2
+        lease = now_ms() + (timeout + 3) * 1000 + secrets.randbelow(1000) / 1000
         if not app.state.store.acquire("journey", 500, 2, 100, now_ms(), lease):
             raise ProviderError("busy", "Please wait a moment before starting another journey.")
 
@@ -154,7 +155,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                 return await app.state.machines.get(fresh=payload.nearest)
 
             try:
-                async with asyncio.timeout(47):
+                async with asyncio.timeout(timeout):
 
                     async def website_nearby(points):
                         return await app.state.website.get(points, fresh=payload.nearest)

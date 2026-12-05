@@ -537,9 +537,7 @@ function App() {
         </span>
         <span>
           {nearest
-            ? o.machine?.hours === "unlisted"
-              ? "Opening hours unlisted"
-              : ""
+            ? ""
             : o.extraBoardings
               ? `${o.extraBoardings} extra boarding${o.extraBoardings > 1 ? "s" : ""}`
               : "No extra boarding"}
@@ -554,6 +552,7 @@ function App() {
             ? "Website reports In Operation"
             : "Reported available"
           : "Status needs refreshing"}
+        {o.machine?.hours === "unlisted" && " · Opening hours unlisted"}
         <ChevronRight size={16} />
       </div>
     </button>

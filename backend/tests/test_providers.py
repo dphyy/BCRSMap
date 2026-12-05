@@ -116,3 +116,17 @@ async def test_failed_feed_refresh_preserves_metadata_but_not_available_status()
         assert store.get(key + ":metadata") == original
         assert store.get(key) is None
     store.close()
+
+
+async def test_completed_plan_keeps_its_catchable_baseline_even_after_cache_eviction():
+    from bcrsmap import demo
+    from bcrsmap.providers import OneMap
+
+    provider = OneMap(Settings(), None)
+    a, b = PLACES[:2]
+    departure = now_ms()
+    journey = await demo.route(a, b, "rail", departure, departure + 60000)
+    provider.remember_route(a, b, "rail", journey, improved=True)
+    cached = await provider.route(a, b, "rail", departure + 1000, departure + 60000)
+    assert cached.arrival == journey.arrival
+    assert cached.departure == departure + 1000

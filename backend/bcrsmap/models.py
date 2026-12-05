@@ -180,13 +180,11 @@ def availability_reason(machine: Machine, now: int) -> str | None:
     return None
 
 
-def eligibility(
-    machine: Machine, now: int, arrival: int, dwell: int, *, allow_unlisted=False
-) -> str | None:
+def eligibility(machine: Machine, now: int, arrival: int, dwell: int) -> str | None:
     reason = availability_reason(machine, now)
     if reason:
         return reason
-    if allow_unlisted and machine.hours == "unlisted" and machine.capacity.basis == "website":
+    if machine.hours == "unlisted" and machine.capacity.basis == "website":
         return None
     if not open_throughout(machine, arrival, dwell):
         return "Access hours do not cover your return"

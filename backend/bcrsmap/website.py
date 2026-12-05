@@ -301,7 +301,7 @@ class WebsiteMachines:
     async def _collect(self, queries: list[str]) -> list[dict]:
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "data/local/browsers"))
         owner = secrets.token_hex(16)
-        if not self.store.claim("website-browser", owner, now_ms() + 45000, now_ms()):
+        if not self.store.claim("website-browser", owner, now_ms() + 70000, now_ms()):
             raise ProviderError(
                 "busy", "Another machine search is running. Please try again shortly."
             )
@@ -315,31 +315,31 @@ class WebsiteMachines:
                     context.on("requestfailed", self._release)
                     await context.route("**/*", self._guard)
                     cards = []
+                    completed_areas = 0
+                    last_error = None
                     try:
-                        # Leave time for geocoding and preserve completed cards if
-                        # another endpoint stalls; never reuse an earlier snapshot.
-                        async with asyncio.timeout(24):
+                        async with asyncio.timeout(min(64, 24 * len(queries))):
                             for query in queries:
                                 stage = "waiting for confirmed machine labels"
                                 page = await context.new_page()
                                 try:
                                     completed = await self._read_area(page, query)
-                                    cards.extend(completed)
-                                    expires = (
-                                        min((c["checked_at"] for c in completed), default=now_ms())
-                                        + 120000
-                                    )
-                                    self.store.set(area_key(query), completed, expires)
+                                except (BrowserError, ProviderError) as exc:
+                                    last_error = exc
+                                    continue
                                 finally:
                                     await page.close()
-                    except (TimeoutError, BrowserError, ProviderError):
-                        if not cards:
-                            raise
-                        logger.warning(
-                            "Website collection ended at %s; keeping %s completed cards",
-                            stage,
-                            len(cards),
-                        )
+                                cards.extend(completed)
+                                completed_areas += 1
+                                expires = (
+                                    min((c["checked_at"] for c in completed), default=now_ms())
+                                    + 120000
+                                )
+                                self.store.set(area_key(query), completed, expires)
+                    except (TimeoutError, BrowserError, ProviderError) as exc:
+                        last_error = exc
+                    if last_error and not completed_areas:
+                        raise last_error
                     return cards
                 finally:
                     await browser.close()
@@ -366,7 +366,7 @@ class WebsiteMachines:
 
     async def get(self, points: list[Point], *, fresh=False) -> list[Machine]:
         try:
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(30 if len(points) == 1 else 67):
                 return await self._get(points, fresh=fresh)
         except TimeoutError as exc:
             raise ProviderError(
@@ -379,7 +379,7 @@ class WebsiteMachines:
         # overlapping lists twice on short walks; the router still validates access.
         search_points = []
         for point in points:
-            if not any(distance(point, existing) < 800 for existing in search_points):
+            if not any(distance(point, existing) < 250 for existing in search_points):
                 search_points.append(point)
         queries = list(
             dict.fromkeys(
@@ -417,9 +417,11 @@ class WebsiteMachines:
                 key,
                 120000,
                 load_areas,
-                now_ms() + 30000,
+                now_ms() + 67000,
                 valid_until=lambda rows: (
                     min((r["checked_at"] for r in rows), default=now_ms()) + 120000
+                    if all(self.store.get(area_key(q)) is not None for q in queries)
+                    else now_ms() + 10000
                 ),
             )
         result = {}
