@@ -1,20 +1,30 @@
 # BCRSMap
 
-Plan a trip through a Singapore Return Right machine, or find a machine you can walk to from your current location. The owner-only app runs on Render Free and also works locally. [Open BCRSMap](https://bcrsmap.onrender.com/)
+BCRSMap is a personal route planner for Singapore’s Beverage Container Return Scheme (BCRS). If you’re carrying empty bottles or cans, it helps you find a Return Right reverse vending machine on a trip you’re already making and shows how much time the stop would add. You can also use it to find the shortest walk to a nearby machine that is accepting containers.
 
-## What works
+The [hosted planner](https://bcrsmap.onrender.com/) requires an owner login. You can also [run your own copy locally](#run-locally).
 
-- FastAPI + SQLite backend; React/TypeScript + Leaflet frontend.
-- Live OneMap address search and ordinary mixed-transit, MRT/LRT, bus and walking routes.
-- Return-aware journeys check the official machine label, opening hours at estimated arrival, walking access and the onward connection. Each itinerary shows the ordinary journey for comparison.
-- Journey search includes existing MRT–bus transfers by default. Compare added minutes against the fastest catchable ordinary itinerary found.
-- Nearest machine searches check up to ten finder cards and show up to three eligible machines, sorted by OneMap walking distance. The finder’s distance order can differ, especially around malls with several entrances. Familiar routes can be named and saved on this device.
-- Shared provider rate limits, retry cooldowns, request budgets and machine caching.
-- Responsive web interface, map pins, keyboard search and installable app shell.
+## Plan a journey with a return stop
 
-**Website labels drive live availability:** “In Operation” is eligible; “Filling Fast” and “Bin Full” are excluded. The Python server reads rendered public cards in Chromium, checks published access hours, and routes to finder pins. Nearest searches and return journeys include a verified operating machine with no listed hours and flag it on the result. It shows website check time; the latest displayed label is treated as current, without inferring an exact capacity percentage. If a finder pin is missing, the app labels the geocoded address as an estimate. If a journey lookup fails, the app can use other areas with verified labels or show the ordinary route with an explanation. A nearest-machine search needs a fresh check. An optional normalized feed is also supported; see [provider setup](docs/INTEGRATIONS.md).
+1. Open **Plan a journey** and choose your start and destination. Search for a place or postal code, pick a point on the map, or use your current location as the start.
+2. Choose mixed transit, MRT/LRT, bus or walking. Switch on **Return containers**. Under **Options**, you can set how long you need at the machine and whether you’re willing to get off a bus or train for the return.
+3. Select **Find my route**. Compare the return options with the fastest ordinary journey the planner found for the same departure. Each option shows the machine, added time, walking and any extra boarding.
 
-The hosted checks covered several public locations. Successful nearest searches took about 38–42 seconds on Render Free. See the [regional results and finder comparisons](docs/VALIDATION.md#regional-acceptance-checks-on-render).
+For example, on a trip from a transit station to Raffles Hall, the planner can check for a return point on the walk to the first station, at an existing MRT–bus transfer or near your destination. The recommendation depends on the latest machine labels and the connections you can catch after returning your containers. You can save a familiar origin and destination under a name of your choice on the same device.
+
+## Find a nearby machine
+
+Open **Nearest machine**, choose a starting point and select **Find nearest machine**. The app checks up to ten nearby finder listings and shows up to three eligible machines, ranked by OneMap walking distance. A machine across the road can look closer on the official map yet require a longer walk to reach a crossing. Select a result for directions, the machine address and any published access notes.
+
+## How availability works
+
+The planner uses the latest label it reads on the official Return Right finder. **In Operation** means the machine is accepting containers. **Filling Fast**, **Bin Full**, offline and unrecognised statuses are excluded from recommendations. The app checks published opening hours against your estimated arrival and flags machines whose hours are unknown. Each result shows when the website was checked. The label can change before you arrive. [Official machine finder](https://returnright.sg/p/find-my-nearest-rvm)
+
+Nearest-machine searches check the finder again each time. Journeys can reuse a recent check and keep verified stops if another area times out. If no stop can be verified, the journey view can still show the ordinary route. In hosted checks across several parts of Singapore, successful nearby searches took about 38–42 seconds. [Regional checks and finder comparisons](docs/VALIDATION.md#regional-acceptance-checks-on-render)
+
+## How it’s built
+
+A Python FastAPI backend uses OneMap for address search and routing, reads the public Return Right finder with Chromium, and stores machine observations and shared request counters in SQLite. A React and TypeScript frontend uses Leaflet to display walking paths, MRT lines, bus services and machine pins on desktop and mobile. [Architecture](docs/ARCHITECTURE.md) · [Provider setup](docs/INTEGRATIONS.md)
 
 ## Run locally
 
