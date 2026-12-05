@@ -28,6 +28,7 @@ import { FamiliarRoutes } from "./FamiliarRoutes";
 import JourneyMap from "./Map";
 import {
   api,
+  searchPlan,
   duration,
   initialDestination,
   initialOrigin,
@@ -58,6 +59,12 @@ const legIcon = (mode: string) =>
       : mode === "RETURN"
         ? Recycle
         : Footprints;
+function displayHour(minute: number) {
+  return [Math.floor(minute / 60), minute % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+
 function LocationField({
   label,
   point,
@@ -243,6 +250,7 @@ function App() {
     }
   }, []);
   const [plan, setPlan] = useState<Plan | null>(null),
+    [preview, setPreview] = useState<Option | null>(null),
     [selected, setSelected] = useState<Option | null>(null),
     [machines, setMachines] = useState<Machine[]>([]),
     [loading, setLoading] = useState(false),
@@ -344,6 +352,7 @@ function App() {
     const controller = new AbortController();
     request.current = controller;
     const sequence = ++version.current;
+    setPreview(null);
     setLoading(true);
     setError("");
     setDetail(false);
@@ -370,17 +379,29 @@ function App() {
       /* Device storage may be disabled. */
     }
     try {
-      const result = await api<Plan>("/api/plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
+      const result = await searchPlan(payload, controller.signal, (option) => {
+        if (
+          sequence !== version.current ||
+          !option.machine ||
+          !isFresh(option.machine, Date.now())
+        )
+          return;
+        setClock(Date.now());
+        setEditing(false);
+        setPreview(option);
+        setSelected(option);
+        setMachines([option.machine]);
+        setPlan(null);
       });
       if (sequence !== version.current) return;
       setPlan(result);
+      setMachineDetail(null);
       setEditing(false);
       setSelected(result.options[0] || result.baseline);
-      setMachines(result.machines);
+      setMachines([
+        ...result.machines,
+        ...(result.nearbyDetails || []).map((d) => d.machine),
+      ]);
       setClock(Date.now());
       if (overrides.excluded?.length)
         setToast(
@@ -394,6 +415,7 @@ function App() {
         !(e instanceof DOMException && e.name === "AbortError")
       ) {
         setPlan(null);
+        setPreview(null);
         setEditing(true);
         setSelected(null);
         setMachines([]);
@@ -402,7 +424,10 @@ function App() {
         );
       }
     } finally {
-      if (sequence === version.current) setLoading(false);
+      if (sequence === version.current) {
+        setPreview(null);
+        setLoading(false);
+      }
     }
   }
   const choosePoint = (p: Point) => {
@@ -478,7 +503,11 @@ function App() {
   const shownOptions = (plan?.options || []).filter(
     (o) => !nearest || (o.machine && online && isFresh(o.machine, clock)),
   );
-  const expiredNearest = nearest && !!plan && !shownOptions.length;
+  const nearbyDetails = (plan?.nearbyDetails || []).filter(
+    (d) => online && isFresh(d.machine, clock),
+  );
+  const expiredNearest =
+    nearest && !!plan && !shownOptions.length && !nearbyDetails.length;
   useEffect(() => {
     if (
       nearest &&
@@ -492,7 +521,9 @@ function App() {
   }, [nearest, selected, clock, online]);
   const selectedFresh = !selected?.machine || isFresh(selected.machine, clock);
   const addedMinutes = (option: Option) =>
-    duration(option) - duration(plan!.baseline);
+    plan?.baseline
+      ? duration(option) - duration(plan.baseline)
+      : option.extraMinutes;
   const routeCard = (o: Option, index: number) => (
     <button
       key={o.id}
@@ -844,6 +875,21 @@ function App() {
           <section className="results" aria-live="polite">
             {loading ? (
               <div className="loading-state">
+                {preview?.machine &&
+                  online &&
+                  isFresh(preview.machine, clock) && (
+                    <div className="machine-line" role="status">
+                      <Recycle size={16} />
+                      <span>
+                        <strong>{preview.machine.name}</strong>
+                        <br />
+                        {preview.machine.address}
+                        <br />
+                        {duration(preview)} min {nearest ? "walk" : "journey"} ·
+                        Comparing alternatives…
+                      </span>
+                    </div>
+                  )}
                 <div className="skeleton" />
                 <div className="skeleton short" />
                 <p>
@@ -861,14 +907,44 @@ function App() {
                         : "Your journey"}
                   </h2>
                   <span>
-                    {shownOptions.length
-                      ? `${shownOptions.length} found`
-                      : returns
-                        ? "No match"
-                        : "Ready"}
+                    {nearest && nearbyDetails.length
+                      ? `${shownOptions.length} routed`
+                      : shownOptions.length
+                        ? `${shownOptions.length} found`
+                        : returns
+                          ? "No match"
+                          : "Ready"}
                   </span>
                 </div>
                 {(nearest || returns) && shownOptions.map(routeCard)}
+                {nearest && nearbyDetails.length > 0 && (
+                  <section aria-label="Other nearby machines">
+                    <h3>Other nearby machines</h3>
+                    {nearbyDetails.map(({ machine, reason }) => (
+                      <article className="route-card" key={machine.id}>
+                        <strong>{machine.name}</strong>
+                        <div>{machine.address}</div>
+                        <p>
+                          {machine.statusLabel || "Reported available"} ·{" "}
+                          {reason === "outside_hours"
+                            ? "Closed at the estimated return time"
+                            : reason === "hours_unknown"
+                              ? "Access hours could not be confirmed"
+                              : "Walking directions unavailable"}
+                        </p>
+                        {reason === "outside_hours" &&
+                          typeof machine.hours === "object" &&
+                          "open" in machine.hours &&
+                          machine.hours.open !== machine.hours.close && (
+                            <small>
+                              Daily access {displayHour(machine.hours.open)}–
+                              {displayHour(machine.hours.close)} SGT
+                            </small>
+                          )}
+                      </article>
+                    ))}
+                  </section>
+                )}
                 {expiredNearest && (
                   <div className="empty-state">
                     <p>Machine status needs a fresh check.</p>
@@ -898,7 +974,7 @@ function App() {
                     </p>
                   </div>
                 )}
-                {!nearest && (
+                {!nearest && plan.baseline && (
                   <button
                     className={`baseline-card ${selected?.id === "baseline" ? "selected" : ""}`}
                     onClick={() => {
@@ -945,13 +1021,15 @@ function App() {
               destination={nearest ? (selected?.machine ?? null) : destination}
               machines={
                 nearest
-                  ? machines.filter((m) => online && isFresh(m, clock))
+                  ? (plan?.machines ?? machines).filter(
+                      (m) => online && isFresh(m, clock),
+                    )
                   : machines
               }
               clock={clock}
               online={online}
               selected={selected}
-              baseline={nearest ? undefined : plan?.baseline}
+              baseline={nearest ? undefined : (plan?.baseline ?? undefined)}
               picking={picking}
               onPick={choosePoint}
               onMachine={(m) => {

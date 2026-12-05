@@ -1,4 +1,5 @@
 import httpx
+import pytest
 from bcrsmap.config import Settings
 from bcrsmap.demo import PLACES
 from bcrsmap.main import create_app
@@ -38,10 +39,11 @@ def test_invalid_coordinates_rejected_and_external_origin_blocked(tmp_path):
         )
 
 
-def test_live_without_credentials_is_explicitly_unavailable(tmp_path):
+@pytest.mark.parametrize("accept", ["application/json", "application/x-ndjson"])
+def test_live_without_credentials_is_explicitly_unavailable(tmp_path, accept):
     app = create_app(Settings(db_path=str(tmp_path / "test.sqlite")))
     with TestClient(app) as client:
-        response = client.post("/api/plan", json=payload(source="live"))
+        response = client.post("/api/plan", json=payload(source="live"), headers={"Accept": accept})
         assert response.status_code == 503
         assert response.json()["code"] == "not_configured"
 
@@ -103,9 +105,38 @@ def test_hosted_planner_requires_owner_login_for_ui_and_api(tmp_path):
 
 
 def test_hosted_startup_requires_a_password(monkeypatch):
-    import pytest
-
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.setenv("BCRSMAP_OWNER_PASSWORD", "")
     with pytest.raises(ValueError, match="OWNER_PASSWORD"):
         Settings.load()
+
+
+def test_stream_sends_a_verified_walk_before_the_final_ranked_plan(tmp_path):
+    import asyncio
+    import json
+
+    from bcrsmap import demo
+
+    app = create_app(Settings(db_path=str(tmp_path / "stream.sqlite")))
+    with TestClient(app) as client:
+        candidates = [m.model_copy(update={"source": "live"}) for m in demo.machines()[:3:2]]
+
+        async def machines(*, fresh):
+            assert fresh
+            return candidates
+
+        async def walk(origin, machine, mode, departure, deadline):
+            if machine == candidates[1]:
+                await asyncio.sleep(0.03)
+            route = await demo.route(origin, machine, mode, departure, deadline)
+            return route.model_copy(update={"source": "live"})
+
+        app.state.machines.get = machines
+        app.state.maps.route = walk
+        response = client.post(
+            "/api/plan", json=payload(nearest=True), headers={"Accept": "application/x-ndjson"}
+        )
+        assert response.status_code == 200
+        preview, final = [json.loads(line) for line in response.text.splitlines()]
+        assert preview["preview"]["id"] == candidates[0].id
+        assert {o["id"] for o in final["plan"]["options"]} == {m.id for m in candidates}

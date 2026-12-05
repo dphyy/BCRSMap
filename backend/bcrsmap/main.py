@@ -11,7 +11,7 @@ import httpx
 import truststore
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import ROOT, Settings
@@ -136,6 +136,31 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         machines = [] if settings.machine_source == "website" else await app.state.machines.get()
         return [m.model_dump(by_alias=True) for m in machines]
 
+    async def plan_response(request, task, preview):
+        if "application/x-ndjson" not in request.headers.get("accept", ""):
+            return (await asyncio.shield(task)).model_dump(by_alias=True)
+
+        # Preserve the HTTP error status if planning fails before any preview.
+        await asyncio.wait((preview, task), return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            return Response(
+                task.result().model_dump_json(by_alias=True), media_type="application/json"
+            )
+
+        async def events():
+            if preview.done() and not task.done():
+                yield '{"preview":' + preview.result().model_dump_json(by_alias=True) + "}\n"
+            try:
+                result = await asyncio.shield(task)
+            except ProviderError as exc:
+                yield json.dumps({"error": exc.message, "code": exc.code}) + "\n"
+            else:
+                yield '{"plan":' + result.model_dump_json(by_alias=True) + "}\n"
+
+        return StreamingResponse(
+            events(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"}
+        )
+
     @app.post("/api/plan")
     async def journey(payload: PlanRequest, request: Request):
         if payload.source != "live":
@@ -150,7 +175,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         key = hashlib.sha256(json.dumps(serialized, sort_keys=True).encode()).hexdigest()
         existing = app.state.inflight.get(key)
         if existing:
-            return (await asyncio.shield(existing)).model_dump(by_alias=True)
+            return await plan_response(request, *existing)
         if len(app.state.inflight) >= 3:
             raise ProviderError(
                 "busy", "A few journeys are already being planned. Please wait a moment."
@@ -159,6 +184,12 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         lease = now_ms() + (timeout + 3) * 1000 + secrets.randbelow(1000) / 1000
         if not app.state.store.acquire("journey", 500, 2, 100, now_ms(), lease):
             raise ProviderError("busy", "Please wait a moment before starting another journey.")
+
+        preview = asyncio.get_running_loop().create_future()
+
+        def first_option(candidate):
+            if not preview.done():
+                preview.set_result(candidate)
 
         async def run():
             router = app.state.maps.route
@@ -181,6 +212,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                         directory,
                         nearby=nearby,
                         label_allows=app.state.website.label_allows if nearby else None,
+                        on_option=first_option,
                     )
                     if payload.source == "live" and not payload.nearest and payload.mode != "walk":
                         app.state.maps.remember_route(
@@ -200,9 +232,9 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                 app.state.inflight.pop(key, None)
 
         task = asyncio.create_task(run())
-        app.state.inflight[key] = task
+        app.state.inflight[key] = (task, preview)
         # The task is bounded even if the browser disconnects. Duplicate requests share it.
-        return (await asyncio.shield(task)).model_dump(by_alias=True)
+        return await plan_response(request, task, preview)
 
     frontend = ROOT / "web/dist"
     if frontend.is_dir():

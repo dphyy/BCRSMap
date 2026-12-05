@@ -33,9 +33,30 @@ Regression tests cover both ends of a transit journey when OneMap has no transit
 
 Marina Barrage reproduced an empty nearest search at 21:57 SGT. The official finder showed Jasons Deli Marina Bay Sands as “In Operation” with separate Mon–Thu and Fri–Sun/public-holiday hours. The original parser discarded the entire schedule. On the deployed weekday-hours fix, the same nearest search returned Jasons Deli at 1,757 m walking distance. A mixed-mode journey from Marina Barrage to Gardens by the Bay MRT included the same machine on a walking itinerary at +33 minutes. Both responses contained a fresh “In Operation” label. Tests now cover Saturday evening eligibility, Monday closing time, an incomplete weekday listing and a return that would run past closing.
 
+## Orchard Boulevard and route search performance
+
+At 23:31 SGT on 5 December 2026, the official Orchard Boulevard MRT search showed CS Fresh Gold Tanglin Mall and Little Farms Market, Tanglin Mall as **In Operation**. Their detail dialogs listed daily access of **09:00–22:00** and **08:30–21:30** respectively. Both share postal code 247933. Cold Storage Orchard Hotel and Marks & Spencer Wheelock Place showed **Bin Full**. At 23:29 the Raffles Hall search showed the UTown main walkway, NUS Frontier Canteen, Cold Storage West Coast Plaza and FairPrice Dover Crescent as **In Operation**. These were independent readings of the visible finder. [Official Return Right finder](https://returnright.sg/p/find-my-nearest-rvm)
+
+A replay with the Tanglin Mall labels and published hours returned both walks in the afternoon. At 23:04 it returned both addresses with an access-hours explanation. With walking directions unavailable it kept the verified addresses and omitted the walking estimates. The two full machines appeared in none of these results. A separate seven-candidate journey regression reproduced a 20-minute recommendation on the old planner and verified that the revised search selected a 5-minute destination detour.
+
+Run the offline benchmark with `PYTHONPATH=backend .venv/bin/python scripts/benchmark_planner.py`. It exercises the actual planning API, route parser and route caches with fixture services. Each cohort includes 20 searches over four cases: Orchard to Raffles Place (mixed), Tampines to Expo (rail), Bishan to City Hall (bus) and Tiong Bahru to Somerset (walk). Nearest searches use the four origins. Each pair starts with empty caches and repeats with the same inputs. Fixture calls have a 10 ms delay and at most two simultaneous route calls. Finder counts are logical area lookups. They do not measure the individual browser requests in a live lookup.
+
+The comparison uses revision `9a47fa2` as the baseline. Times below are milliseconds, median / p95, measured at the first non-empty API response chunk and at response completion. Call totals cover each 20-search cohort.
+
+| Feature and cache | First result before → after | Completion before → after | Mock routing calls before → after | Mock finder calls before → after |
+| --- | --- | --- | --- | --- |
+| Journey, first | 136.2 / 138.8 → 55.3 / 57.6 | 137.4 / 140.1 → 135.1 / 142.3 | 275 → 315 | 20 → 20 |
+| Journey, repeat | 10.3 / 12.4 → 9.5 / 10.9 | 11.4 / 13.8 → 10.9 / 12.4 | 0 → 0 | 0 → 0 |
+| Nearest, first | 41.1 / 45.5 → 28.9 / 30.2 | 42.1 / 46.6 → 41.8 / 42.7 | 80 → 80 | 20 → 20 |
+| Nearest, repeat | 18.3 / 19.4 → 17.7 / 19.0 | 19.5 / 20.5 → 19.2 / 20.5 | 0 → 0 | 20 → 20 |
+
+The first verified result arrived sooner in the fixture. Comparing the remaining candidates cost two additional routing calls per cold journey on average. Final cold-journey p95 increased by 2.2 ms. Chromium checks at 390 px and 1280 px verified that the first walk appeared while the second was pending, the ranked list replaced it, and both addresses remained visible when directions failed. Both layouts also showed a journey preview, final return options and the ordinary itinerary.
+
+Two separate GETs to the hosted health endpoint took 28.29 s and 0.05 s. This measures initial hosting delay separately from planner execution. The health endpoint does not establish whether the service had been asleep. A local live planner attempt reached the configured OneMap daily limit before producing a new comparison. Production latency for these changes remains unmeasured.
+
 ## Automated
 
-- 106 Python rule, provider, planner and API tests passed, using synthetic fixtures and mock transports.
+- 112 Python rule, provider, planner and API tests passed, using synthetic fixtures and mock transports.
 - SQLite tests verify request coordination across two database connections, concurrency slots, budgets, shared cooldown and cache-miss deduplication.
 - Retry tests cover no 403 retry, 429 cooldown, escalating backoff, attempt accounting and malformed JSON.
 - Partial-feed tests preserve known metadata without treating missing observations as current availability. Failed refreshes retain metadata and do not renew status.

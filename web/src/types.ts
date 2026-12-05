@@ -54,7 +54,11 @@ export type Option = {
 };
 export type Plan = {
   availabilityError?: boolean;
-  baseline: Option;
+  baseline: Option | null;
+  nearbyDetails?: {
+    machine: Machine;
+    reason: "directions_unavailable" | "outside_hours" | "hours_unknown";
+  }[];
   options: Option[];
   machines: Machine[];
   notices: string[];
@@ -114,4 +118,48 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok)
     throw new Error(body.message || "Something went wrong. Please try again.");
   return body;
+}
+
+export async function searchPlan(
+  input: Input,
+  signal: AbortSignal,
+  onPreview: (option: Option) => void,
+): Promise<Plan> {
+  const response = await fetch("/api/plan", {
+    method: "POST",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/x-ndjson",
+    },
+    body: JSON.stringify(input),
+  });
+  if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
+    const body = await response.json();
+    if (!response.ok)
+      throw new Error(body.message || "Unable to plan this journey.");
+    return body;
+  }
+  const reader = response
+    .body!.pipeThrough(new TextDecoderStream())
+    .getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const event = JSON.parse(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        if (event.error) throw new Error(event.error);
+        if (event.plan) return event.plan;
+        if (event.preview) onPreview(event.preview);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  throw new Error("The search was interrupted. Please try again.");
 }

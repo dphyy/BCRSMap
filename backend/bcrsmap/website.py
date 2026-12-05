@@ -573,9 +573,8 @@ class WebsiteMachines:
                 and website_state(latest["status"]) != "available"
             ):
                 return
-            if (
-                website_state(card["status"]) != "available"
-                or website_hours(card.get("hours", "")) == "unknown"
+            if website_state(card["status"]) != "available" or (
+                not fresh and website_hours(card.get("hours", "")) == "unknown"
             ):
                 return
             # Two machines at the same block can have different entrances and statuses.

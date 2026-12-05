@@ -8,13 +8,13 @@ The [hosted planner](https://bcrsmap.onrender.com/) requires an owner login. You
 
 1. Open **Plan a journey** and choose your start and destination. Search for a place or postal code, pick a point on the map, or use your current location as the start.
 2. Choose mixed transit, MRT/LRT, bus or walking. Switch on **Return containers**. Under **Options**, the default **Include existing MRT–bus transfers** lets you return containers during a transfer you already need. The default return time, **N/A · Fastest journey**, allows two minutes at the machine and shows the earliest arrival among the eligible routes checked. Choose 2, 3, 5 or 10 minutes if you want a fixed allowance.
-3. Select **Find my route**. Compare the return options with the fastest ordinary journey the planner found for the same departure. Each option shows the machine, added time, walking and any extra boarding.
+3. Select **Find my route**. Compare the return options with the fastest ordinary journey the planner found for the same departure. Each option shows the machine, added time, walking and any extra boarding. An initial route can appear while the planner checks the other candidates. The final list ranks the routes checked within the time limit.
 
 For example, on a trip from **Tampines Mall to Raffles Hall**, the planner can check for a machine before you board at Tampines MRT, during an existing MRT–bus transfer or near Raffles Hall. If transit directions to a machine would add an unnecessary boarding, the planner also checks whether you can reach it on foot at either end of the ordinary journey. The recommendation depends on the latest machine labels and the connections you can catch after returning your containers. You can save a familiar origin and destination under a name of your choice on the same device.
 
 ## Find a nearby machine
 
-Open **Nearest machine**, choose a starting point and select **Find nearest machine**. The app checks up to ten nearby finder listings and shows up to three eligible machines, ranked by OneMap walking distance. A machine across the road can look closer on the official map yet require a longer walk to reach a crossing. Select a result for directions, the machine address and any published access notes.
+Open **Nearest machine**, choose a starting point and select **Find nearest machine**. The app checks up to ten nearby finder listings and shows up to three eligible machines, ranked by OneMap walking distance. A machine across the road can look closer on the official map yet require a longer walk to reach a crossing. Select a result for directions, the machine address and any published access notes. While the planner compares walks, it can show the first verified route on the map. If a nearby machine is operating but its access hours or walking directions prevent a recommendation, its name, address and reason appear under **Other nearby machines**.
 
 ## How availability works
 

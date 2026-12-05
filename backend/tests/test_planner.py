@@ -581,3 +581,120 @@ async def test_better_ordinary_train_keeps_the_destination_return_in_the_same_se
     repaired = next(o for o in result.options if o.id == late.id)
     assert repaired.extra_boardings == 0
     assert [leg.mode for leg in repaired.legs][-3:] == ["WALK", "RETURN", "WALK"]
+
+
+async def test_later_destination_can_beat_six_completed_return_options():
+    from bcrsmap.models import Point
+    from bcrsmap.website import machine_from_card
+
+    origin = Point(name="Start", lat=1.30, lng=103.81)
+    destination = Point(name="Finish", lat=1.30, lng=103.83)
+    sites = [("Early", origin.lng + 0.0001)]
+    sites.extend((f"End {i}", destination.lng - 0.0002 * i) for i in range(1, 7))
+    machines = [
+        machine_from_card(
+            dict(
+                name=name, address=name, status="In Operation", hours="24 Hrs", checked_at=now_ms()
+            ),
+            Point(name=name, lat=origin.lat, lng=lng),
+        )
+        for name, lng in sites
+    ]
+
+    async def directory():
+        return machines
+
+    async def walk(a, b, mode, departure, deadline):
+        assert mode == "walk"
+        if b == destination and a == origin:
+            minutes = 30
+        elif a == origin:
+            minutes = {"Early": 1, "End 6": 30}.get(b.name, 39)
+        else:
+            minutes = {"Early": 47, "End 6": 3}.get(a.name, 12)
+        arrival = departure + minutes * 60000
+        leg = Leg(
+            mode="WALK",
+            origin=a,
+            destination=b,
+            departure=departure,
+            arrival=arrival,
+            distance=minutes * 65,
+            instruction=b.name,
+            path=[],
+        )
+        return Journey(legs=[leg], departure=departure, arrival=arrival, source="live")
+
+    result = await plan(
+        PlanRequest(origin=origin, destination=destination, mode="walk"), walk, directory
+    )
+    assert [(o.machine.name, o.extra_minutes) for o in result.options[:2]] == [
+        ("End 6", 5),
+        ("Early", 20),
+    ]
+
+
+@pytest.mark.parametrize(
+    "hour,walk_fails,reason",
+    [(15, False, None), (23, False, "outside_hours"), (15, True, "directions_unavailable")],
+)
+async def test_orchard_boulevard_keeps_verified_tanglin_mall_sites(hour, walk_fails, reason):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from bcrsmap.models import Point
+    from bcrsmap.website import machine_from_card
+
+    origin = Point(name="Orchard Boulevard MRT", lat=1.303, lng=103.824)
+    mall = Point(name="Tanglin Mall", lat=1.305, lng=103.824)
+    names = ["CS Fresh Gold Tanglin Mall", "Little Farms Market, Tanglin Mall"]
+    cards = [
+        (
+            names[0],
+            "163 Tanglin Road Tanglin Mall #B1-101 to 104, 247933",
+            "In Operation",
+            "Mon - Sun: 09:00 AM - 10:00 PM",
+        ),
+        (
+            names[1],
+            "163 Tanglin Rd, #02-136, 247933",
+            "In Operation",
+            "Mon - Sun: 08:30 AM - 09:30 PM",
+        ),
+        ("Cold Storage Orchard Hotel", "442 Orchard Rd, 238879", "Bin Full", ""),
+        ("Marks & Spencer Wheelock Place", "501 Orchard Rd, 238880", "Bin Full", ""),
+    ]
+    machines = [
+        machine_from_card(
+            dict(name=name, address=address, status=label, hours=hours, checked_at=now_ms()), mall
+        )
+        for name, address, label, hours in cards
+    ]
+
+    async def directory():
+        return machines
+
+    async def walk(start, end, mode, departure, deadline):
+        assert end.name in names
+        if walk_fails:
+            raise ProviderError("no_route", "Walking directions unavailable")
+        result = await demo.route(start, end, mode, departure, deadline)
+        result.source = "live"
+        return result
+
+    departure = int(
+        datetime(2026, 12, 5, hour, 4, tzinfo=ZoneInfo("Asia/Singapore")).timestamp() * 1000
+    )
+    result = await plan(
+        PlanRequest(origin=origin, destination=origin, nearest=True, departure=departure),
+        walk,
+        directory,
+    )
+    if reason is None:
+        assert {o.machine.name for o in result.options} == set(names)
+        assert not result.nearby_details
+    else:
+        assert not result.options and result.baseline is None
+        assert {(d.machine.name, d.reason) for d in result.nearby_details} == {
+            (n, reason) for n in names
+        }

@@ -106,8 +106,13 @@ class Option(Journey):
     reason: str
 
 
+class NearbyDetail(Model):
+    machine: Machine
+    reason: Literal["directions_unavailable", "outside_hours", "hours_unknown"]
+
+
 class Plan(Model):
-    baseline: Option
+    baseline: Option | None
     options: list[Option]
     machines: list[Machine]
     notices: list[str]
@@ -115,6 +120,7 @@ class Plan(Model):
     checked_at: int
     source: Source
     availability_error: bool = False
+    nearby_details: list[NearbyDetail] = Field(default_factory=list)
 
 
 class ProviderError(Exception):
