@@ -43,7 +43,7 @@ jobs:
         run: |
           docker run -d --name planner --memory=512m -p 127.0.0.1:10000:10000 \
             -v planner-data:/var/data -e BCRSMAP_OWNER_PASSWORD=ci-only bcrsmap-ci
-          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:10000/api/health
+          curl --fail --retry 20 --retry-all-errors --retry-delay 1 --retry-max-time 30 http://127.0.0.1:10000/api/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:10000/)" = 401
           curl -fsS -u owner:ci-only http://127.0.0.1:10000/ | grep -q 'id="root"'
           docker exec -u planner -e HOME=/home/planner planner python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); page=b.new_page(); page.set_content('<title>Ready</title>'); assert page.title()=='Ready'; b.close(); p.stop()"
