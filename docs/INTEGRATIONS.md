@@ -12,7 +12,7 @@ An expired explicitly supplied token produces an access error. Replace it locall
 
 Set `BCRS_SOURCE=website` (the default), run `make browsers`, and restart Python. Live website collection also needs OneMap credentials for postal lookup, address geocoding and routing. Chromium runs the public finder locally. Its first paint can show an operating machine as available while bin checks are pending. The collector matches the displayed name and postal address to a unique finder machine ID, waits for the finder’s bin requests to settle, and reads the updated list badge. Missing or unsuccessful bin responses cannot establish availability.
 
-Nearest-machine searches request fresh labels. Return journeys can reuse verified finder areas for up to two minutes. Each search considers up to ten displayed cards per area and uses the opening hours supplied with the corresponding location. Unknown labels and hours are excluded. The resulting candidate set is bounded and may miss other suitable machines.
+Nearest-machine searches request fresh labels. Return journeys can reuse verified finder areas for up to two minutes. Each search considers up to ten displayed cards per area and uses the opening hours supplied with the corresponding location. In nearest searches, a verified operating machine with blank hours is labelled “Opening hours unlisted.” A published schedule must be understood and cover the visit. Planned stopovers require known access hours. The resulting candidate set is bounded and may miss other suitable machines.
 
 The owner-defined interpretation is:
 
@@ -23,7 +23,7 @@ The owner-defined interpretation is:
 | Bin Full | Full; exclude |
 | Anything else | Unknown; exclude |
 
-Per the owner’s explicit policy, the latest label shown by the finder is treated as current status. We record when it was checked; no separate telemetry timestamp is required. The website does not expose an original operator timestamp, so that technical field stays null. No numeric capacity is inferred. Machine positions are estimates from the published postal address, so entrances and pedestrian access still need physical validation. The app does not verify specific container eligibility or material compartments.
+Per the owner’s explicit policy, the latest label shown by the finder is treated as current status. We record when it was checked; no separate telemetry timestamp is required. The website does not expose an original operator timestamp, so that technical field stays null. No numeric capacity is inferred. Walking directions use the matched machine’s finder coordinates. A missing or invalid pin falls back to a labelled postal-address estimate. The app does not verify specific container eligibility or material compartments.
 
 If the browser is missing, the finder changes or access fails, the ordinary route remains available with an explicit status-check failure. Check `make browsers` and whether the official finder loads normally; do not work around an access challenge. The old direct API prefixes returned 403, while ordinary browser access succeeded. This website integration is not an officially supported third-party API, and broad reuse/hosting permissions remain unverified.
 

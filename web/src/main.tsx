@@ -536,9 +536,13 @@ function App() {
           {Math.ceil(o.walkMinutes)} min walk
         </span>
         <span>
-          {o.extraBoardings
-            ? `${o.extraBoardings} extra boarding${o.extraBoardings > 1 ? "s" : ""}`
-            : "No extra boarding"}
+          {nearest
+            ? o.machine?.hours === "unlisted"
+              ? "Opening hours unlisted"
+              : ""
+            : o.extraBoardings
+              ? `${o.extraBoardings} extra boarding${o.extraBoardings > 1 ? "s" : ""}`
+              : "No extra boarding"}
         </span>
       </div>
       <div
@@ -1005,6 +1009,8 @@ function App() {
                         : "Refresh before you go"}
                     </strong>
                     <p>
+                      {selected.machine.hours === "unlisted" &&
+                        "Opening hours unlisted. "}
                       {`Checked ${Math.max(0, Math.floor((clock - selected.machine.capacity.fetchedAt) / 60000))} min ago. Refresh before you leave.`}
                     </p>
                   </div>
@@ -1149,6 +1155,9 @@ function App() {
                   : ""}
               </strong>
               <p>{machineDetail.access}</p>
+              {machineDetail.hours === "unlisted" && (
+                <p>Opening hours unlisted.</p>
+              )}
               {machineDetail.locationBasis === "address" && (
                 <p>
                   Address-based map position; follow the access notes to locate

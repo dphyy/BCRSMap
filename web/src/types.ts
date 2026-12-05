@@ -13,7 +13,7 @@ export type Machine = Point & {
   id: string;
   address: string;
   access: string;
-  hours: "always" | "unknown" | { open: number; close: number };
+  hours: "always" | "unlisted" | "unknown" | { open: number; close: number };
   operating: Observation;
   capacity: Observation;
   statusLabel?: string;

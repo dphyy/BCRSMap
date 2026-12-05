@@ -31,6 +31,8 @@ def website_state(label: str) -> str:
 
 def website_hours(text: str) -> Hours | str:
     value = " ".join(text.casefold().replace("–", "-").split())
+    if not value:
+        return "unlisted"
     # Only daily schedules are supported. Never turn unparsed hours into 24/7.
     value = re.sub(r"^mon\s*-\s*sun\s*:\s*", "", value)
     if value in {"24 hrs", "24 hours", "24 hr", "24/7"}:
@@ -55,7 +57,7 @@ def website_hours(text: str) -> Hours | str:
         return "unknown"
 
 
-def machine_from_card(card: dict, point: Point) -> Machine:
+def machine_from_card(card: dict, point: Point, *, address_estimate=True) -> Machine:
     state = website_state(card["status"])
     checked = card["checked_at"]
     common = {"basis": "website", "website_checked_at": checked, "fetched_at": checked}
@@ -73,7 +75,7 @@ def machine_from_card(card: dict, point: Point) -> Machine:
         capacity=Observation(status=state, **common),
         source="live",
         status_label=card["status"],
-        location_basis="address",
+        location_basis="address" if address_estimate else "machine",
     )
 
 
@@ -284,6 +286,8 @@ class WebsiteMachines:
                             **card,
                             "checked_at": checked,
                             "hours": location.get("rvmOpeningHours") or "",
+                            "lat": location.get("latitude"),
+                            "lng": location.get("longitude"),
                         }
                     )
             if not verified and any(website_state(c["status"]) == "unknown" for c in settled):
@@ -434,14 +438,21 @@ class WebsiteMachines:
                 or website_hours(card.get("hours", "")) == "unknown"
             ):
                 return
-            postals = re.findall(r"\b\d{6}\b", card["address"])
-            if not postals:
-                return
-            async with semaphore:
-                matches = await self.maps.search(postals[-1])
-            if matches:
+            # Two machines at the same block can have different entrances and statuses.
+            try:
+                point = Point(name=card["name"], lat=card.get("lat"), lng=card.get("lng"))
+            except ValueError:
+                postals = re.findall(r"\b\d{6}\b", card["address"])
+                if not postals:
+                    return
+                async with semaphore:
+                    matches = await self.maps.search(postals[-1])
+                if not matches:
+                    return
                 machine = machine_from_card(card, matches[0])
-                result[machine.id] = machine
+            else:
+                machine = machine_from_card(card, point, address_estimate=False)
+            result[machine.id] = machine
 
         unique = {(card["name"], card["address"]): card for card in cards}
         await asyncio.gather(*(locate(card) for card in unique.values()))

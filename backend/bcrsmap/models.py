@@ -44,7 +44,7 @@ class Machine(Point):
     id: str = Field(min_length=1, max_length=100)
     address: str = Field(max_length=500)
     access: str = Field(max_length=1000)
-    hours: Hours | Literal["always", "unknown"]
+    hours: Hours | Literal["always", "unlisted", "unknown"]
     operating: Observation
     capacity: Observation
     source: Source = "live"
@@ -160,7 +160,7 @@ def fresh(reading: Observation, now: int) -> bool:
 def open_throughout(machine: Machine, arrival: int, dwell: int) -> bool:
     if machine.hours == "always":
         return True
-    if machine.hours == "unknown":
+    if machine.hours in ("unlisted", "unknown"):
         return False
     minute = (arrival / 60000 + 480) % 1440
     length = (machine.hours.close - machine.hours.open) % 1440
@@ -180,10 +180,14 @@ def availability_reason(machine: Machine, now: int) -> str | None:
     return None
 
 
-def eligibility(machine: Machine, now: int, arrival: int, dwell: int) -> str | None:
+def eligibility(
+    machine: Machine, now: int, arrival: int, dwell: int, *, allow_unlisted=False
+) -> str | None:
     reason = availability_reason(machine, now)
     if reason:
         return reason
+    if allow_unlisted and machine.hours == "unlisted" and machine.capacity.basis == "website":
+        return None
     if not open_throughout(machine, arrival, dwell):
         return "Access hours do not cover your return"
     return None

@@ -345,3 +345,50 @@ async def test_nearest_drops_machine_reported_full_while_routing():
 
     with pytest.raises(ProviderError, match="No nearby available machine"):
         await plan(request(nearest=True), walk, machines, label_allows=lambda m: latest[m.id])
+
+
+async def test_nearest_compares_the_entire_finder_list_and_distinguishes_unlisted_hours():
+    from bcrsmap.models import Point, eligibility
+    from bcrsmap.website import machine_from_card
+
+    origin = demo.PLACES[0]
+    now = now_ms()
+
+    def machine(i, name, hours, label="In Operation"):
+        pin = Point(name=name, lat=origin.lat, lng=origin.lng + 0.0004 * i)
+        return machine_from_card(
+            dict(
+                name=name, address="Shared block 123456", status=label, hours=hours, checked_at=now
+            ),
+            pin,
+            address_estimate=False,
+        )
+
+    missing = machine(0, "Shared block", "")
+    same_block_full = machine(0, "Supermarket", "", "Bin Full")
+    near = [machine(i, f"Walkway {i}", "24 Hrs") for i in range(1, 5)]
+    shortcut = machine(5, "Across the bridge", "24 Hrs")
+    closed = machine(1, "Closed shop", "00:00 - 00:00")
+    unsupported = machine(1, "Limited access", "Weekends only")
+    candidates = [*near, closed, shortcut, same_block_full, missing, unsupported]
+    lengths = {m.id: 700 for m in near}
+    lengths.update({missing.id: 12, shortcut.id: 320, closed.id: 80})
+    assert eligibility(missing, now, now, 3)  # Future stopovers still require known access hours.
+
+    async def directory():
+        return candidates
+
+    async def walk(start, end, mode, departure, deadline):
+        assert end.id in lengths
+        result = await demo.route(start, end, mode, departure, deadline)
+        result.source = "live"
+        result.legs[0].distance = lengths[end.id]
+        return result
+
+    result = await plan(
+        PlanRequest(origin=origin, destination=origin, nearest=True), walk, directory
+    )
+    assert [o.id for o in result.options[:2]] == [missing.id, shortcut.id]
+    assert {m.id for m in result.machines}.isdisjoint(
+        [same_block_full.id, closed.id, unsupported.id]
+    )

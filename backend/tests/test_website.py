@@ -134,14 +134,20 @@ async def test_cached_cards_preserve_check_time_and_skip_unusable_machines():
             card,
             {**card, "name": "Full machine", "status": "Bin Full"},
             {**card, "name": "Almost full", "status": "Filling Fast"},
-            {**card, "name": "Unknown hours", "hours": ""},
+            {**card, "name": "Unlisted hours", "hours": "", "lat": "1.35", "lng": "103.9"},
+            {**card, "name": "Unsupported schedule", "hours": "Mon - Wed: 24 Hrs"},
         ]
     )
     first = await collector.get(PLACES[:2])
     second = await collector.get(PLACES[:2])
-    assert len(first) == len(second) == 1
-    assert second[0].capacity.website_checked_at == checked
-    assert second[0].capacity.fetched_at == checked
+    for result in (first, second):
+        assert {m.name for m in result} == {"Fixture return point", "Unlisted hours"}
+        with_pin = next(m for m in result if m.name == "Unlisted hours")
+        assert (with_pin.lat, with_pin.lng, with_pin.location_basis) == (1.35, 103.9, "machine")
+        assert with_pin.hours == "unlisted"
+        assert all(
+            m.capacity.website_checked_at == m.capacity.fetched_at == checked for m in result
+        )
     collector._collect.assert_awaited_once_with(["123456"])
     assert maps.search.await_count == 2  # OneMap results are not persistently cached.
     store.close()

@@ -145,7 +145,7 @@ async def plan(
     if any(m.capacity.basis == "website" for m in machines):
         output.notices.append(
             "Machine availability follows the latest label checked on Return Right: In Operation means accepting containers. "
-            "Checks cover nearby machines along this journey. Locations are address estimates; follow access notes and signs."
+            "Checks cover nearby machines along this journey. Follow the machine pin and on-site access notes."
         )
     rejected: Counter = Counter()
     candidates = []
@@ -161,7 +161,7 @@ async def plan(
             continue
         # Hours must cover the eventual arrival, not necessarily the departure.
         reason = availability_reason(machine, now_ms())
-        if not reason and machine.hours == "unknown":
+        if not reason and machine.hours in ("unlisted", "unknown"):
             reason = "Access hours do not cover your return"
         if reason:
             rejected[reason] += 1
@@ -429,7 +429,7 @@ async def nearest_plan(request, router, machines, departure, deadline, label_all
             and not availability_reason(m, now_ms())
         ),
         key=lambda m: distance(request.origin, m),
-    )
+    )[:10]
     options = []
     failures = []
 
@@ -442,20 +442,22 @@ async def nearest_plan(request, router, machines, departure, deadline, label_all
         if (
             journey.source == request.source
             and allowed(journey, "walk")
-            and not eligibility(machine, now_ms(), journey.arrival, request.dwell)
+            and not eligibility(
+                machine, now_ms(), journey.arrival, request.dwell, allow_unlisted=True
+            )
         ):
             options.append(option(journey, journey, machine, "Walk to the return point"))
 
-    await asyncio.gather(*(walk(machine) for machine in candidates[:5]))
+    await asyncio.gather(*(walk(machine) for machine in candidates))
     options = [
         o
         for o in options
-        if not eligibility(o.machine, now_ms(), o.arrival, request.dwell)
+        if not eligibility(o.machine, now_ms(), o.arrival, request.dwell, allow_unlisted=True)
         and (label_allows is None or label_allows(o.machine))
     ]
     options.sort(key=lambda o: (sum(leg.distance for leg in o.legs), o.arrival))
     if not options:
-        if failures and len(failures) == len(candidates[:5]):
+        if failures and len(failures) == len(candidates):
             raise failures[0]
         raise ProviderError(
             "no_route", "No nearby available machine with a usable walking route was found."
