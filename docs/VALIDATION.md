@@ -21,6 +21,10 @@ On 5 December 2026 starting at 20:50 SGT, the hosted planner was exercised with 
 
 Successful nearest API searches in this sample took approximately 38–42 seconds. OneMap and the public finder can still time out or change between searches. During deployment, two probes received non-JSON responses. Fresh capacity at arrival, indoor walking distances and on-site access were outside this software test.
 
+In the final 390 × 844 mobile check, nearby search returned FairPrice Tampines Mall, Cold Storage Tampines One and BITES BY SCARLETT@TAMPINES ONE. Their labels matched the official finder. The first card fit on screen, its details opened and Chromium reported no page errors.
+
+One cold Dhoby Ghaut–Bishan search returned its ordinary route after 56.7 seconds when machine availability could not be confirmed. A repeat returned three verified stopovers in 63 seconds, with FairPrice Finest Junction 8 first at +3.4 minutes. A separate nearby search returned CS Fresh Plaza Singapura first in 37.9 seconds. The official finder showed the other Plaza Singapura machine at SCARLETT as “Filling Fast”.
+
 ## Automated
 
 - 86 Python rule, provider, planner and API tests passed, using synthetic fixtures and mock transports.
@@ -65,7 +69,7 @@ Later collector attempts hit search timeouts. The app retained the ten-minute or
 - Complete the ten-trip personal pilot and real return attempts from BUILD_PLAN.md. No physical journey has been performed by this agent.
 - Validate actual station exits, pedestrian barriers, transfer behaviour and fare implications before relying on intermediate stopovers.
 - Confirm effective OneMap account quotas and storage rights. Persistent address/route caching remains disabled.
-- The hosted service reached OneMap and Return Right in the regional checks below. The container smoke test separately checks owner authentication, SQLite writes and browser startup.
+- The hosted service reached OneMap and Return Right in the regional checks above. The container smoke test separately checks owner authentication, SQLite writes and browser startup.
 - Browser automation was a manual acceptance pass, not an unattended browser test suite. Offline installation and geolocation permission behaviour still need testing on the owner's phone.
 
 ## Recovery
