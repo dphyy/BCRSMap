@@ -191,8 +191,8 @@ class WebsiteMachines:
             return
         interval, concurrency, budget = (500, 2, 300) if provider == "onemap" else (1000, 1, 500)
         failed_key = "website-denied:" + hashlib.sha256(request.url.encode()).hexdigest()
-        deadline = now_ms() + 12000
-        lease = now_ms() + 15000 + secrets.randbelow(1000) / 1000
+        deadline = now_ms() + 20000
+        lease = 0.0
         acquired = False
         try:
             while now_ms() < deadline:
@@ -202,6 +202,8 @@ class WebsiteMachines:
                 ):
                     await route.abort()
                     return
+                # Waiting for a slot must not use up its lifetime.
+                lease = now_ms() + 15000 + secrets.randbelow(1000) / 1000
                 if self.store.acquire(provider, interval, concurrency, budget, now_ms(), lease):
                     acquired = True
                     break
@@ -273,7 +275,7 @@ class WebsiteMachines:
                     await asyncio.wait_for(requests_seen.wait(), timeout=4)
                 except TimeoutError:
                     pass  # Some locations might never issue a bin request.
-            await page.wait_for_load_state("networkidle", timeout=15500)
+            await page.wait_for_load_state("networkidle", timeout=25000)
             readings_by_id = {}
             outcomes = Counter()
             for identifier, request in list(bin_requests.items()):
@@ -356,7 +358,7 @@ class WebsiteMachines:
                     completed_areas = 0
                     last_error = None
                     try:
-                        async with asyncio.timeout(min(64, 24 * len(queries))):
+                        async with asyncio.timeout(45 if len(queries) == 1 else 64):
                             for query in queries:
                                 stage = "waiting for confirmed machine labels"
                                 page = await context.new_page()
@@ -404,12 +406,12 @@ class WebsiteMachines:
 
     async def get(self, points: list[Point], *, fresh=False) -> list[Machine]:
         try:
-            async with asyncio.timeout(30 if len(points) == 1 else 67):
+            async with asyncio.timeout(55 if len(points) == 1 else 67):
                 return await self._get(points, fresh=fresh)
         except TimeoutError as exc:
             raise ProviderError(
                 "deadline",
-                "The website check took too long. Your ordinary route is still available.",
+                "The machine status check timed out. Please try again.",
             ) from exc
 
     async def _get(self, points: list[Point], *, fresh=False) -> list[Machine]:

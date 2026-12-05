@@ -27,7 +27,9 @@ Route = Callable[..., Awaitable[Journey]]
 def planning_seconds(request: PlanRequest) -> int:
     if request.source == "demo":
         return 20
-    return 85 if request.returns and not request.nearest else 45
+    if request.nearest:
+        return 70  # Leave time for walking directions after the hosted finder check.
+    return 85 if request.returns else 45
 
 
 def option(
