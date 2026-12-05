@@ -522,3 +522,13 @@ async def test_exhausted_finder_budget_stops_before_browser_launch(monkeypatch):
         browser.assert_not_called()
     finally:
         store.close()
+
+
+def test_rendered_heading_spacing_and_postal_leading_zero_match_one_machine():
+    from bcrsmap.website import match_locations
+
+    card = {"name": "Sheng Siong 2 Handy Road, The Cathay", "address": "Fixture 012345"}
+    row = {"locationName": "SHENG SIONG 2 HANDY ROAD,  THE CATHAY", "postalCode": 12345, "id": "75"}
+    neighbour = {**row, "locationName": "Second machine in the building", "id": 76}
+    assert match_locations([card], [row, neighbour]) == {(card["name"], card["address"]): row}
+    assert not match_locations([card], [row, {**row, "id": 77}])

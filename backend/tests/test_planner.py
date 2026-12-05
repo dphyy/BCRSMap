@@ -394,3 +394,23 @@ async def test_nearest_compares_the_entire_finder_list_and_distinguishes_unliste
     assert {m.id for m in result.machines}.isdisjoint(
         [same_block_full.id, closed.id, unsupported.id]
     )
+
+
+async def test_next_minute_transit_search_keeps_original_start_and_mode():
+    from unittest.mock import AsyncMock
+
+    start = now_ms()
+    later_start = (start // 60000 + 1) * 60000
+    req = request(returns=False, mode="rail", departure=start).model_copy(update={"source": "live"})
+    later = await demo.route(req.origin, req.destination, "rail", later_start, later_start + 60000)
+    router = AsyncMock(
+        side_effect=[
+            ProviderError("no_route", "No catchable ride"),
+            later.model_copy(update={"source": "live"}),
+        ]
+    )
+    result = await plan(req, router, directory)
+    assert router.await_args_list[1].args[2:4] == ("rail", later_start)
+    assert result.baseline.departure == start
+    assert result.baseline.arrival == later.arrival
+    assert all(leg.departure >= later_start for leg in result.baseline.legs)

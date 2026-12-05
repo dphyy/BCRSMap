@@ -1071,6 +1071,12 @@ function App() {
                       Arrive at{" "}
                       {nearest ? selected.machine?.name : destination.name}
                     </strong>
+                    {nearest && selected.machine && (
+                      <>
+                        <p>{selected.machine.address}</p>
+                        <small>{selected.machine.access}</small>
+                      </>
+                    )}
                   </div>
                 </li>
               </ol>

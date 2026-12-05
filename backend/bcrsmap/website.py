@@ -132,13 +132,18 @@ def match_locations(cards, rows):
         postals = re.findall(r"\b\d{6}\b", card["address"])
         if not postals:
             continue
+        # innerText collapses the whitespace in HTML headings. Preserve the
+        # full name and postal code so distinct machines in a mall stay separate.
+        name = " ".join(card["name"].split()).casefold()
         possible = [
             r
             for r in rows
             if isinstance(r, dict)
-            and r.get("locationName") == card["name"]
-            and str(r.get("postalCode")) == postals[-1]
-            and type(r.get("id")) is int
+            and isinstance(r.get("locationName"), str)
+            and " ".join(r["locationName"].split()).casefold() == name
+            and str(r.get("postalCode", "")).strip() in {postals[-1], str(int(postals[-1]))}
+            and str(r.get("id", "")).isascii()
+            and str(r.get("id", "")).isdecimal()
         ]
         if len(possible) == 1:
             matches[(card["name"], card["address"])] = possible[0]

@@ -75,7 +75,20 @@ async def plan(
     if request.nearest:
         machines = await nearby([request.origin]) if nearby else await directory()
         return await nearest_plan(request, router, machines, departure, deadline, label_allows)
-    baseline = await router(request.origin, request.destination, request.mode, departure, deadline)
+    try:
+        baseline = await router(
+            request.origin, request.destination, request.mode, departure, deadline
+        )
+    except ProviderError as exc:
+        if exc.code != "no_route" or request.source != "live" or request.mode == "walk":
+            raise
+        # A departure near a timetable boundary can yield only a missed ride.
+        # Ask once for the next minute and include the wait in the comparison.
+        next_minute = (departure // 60000 + 1) * 60000
+        later = await router(
+            request.origin, request.destination, request.mode, next_minute, deadline
+        )
+        baseline = later.model_copy(update={"departure": departure})
     if baseline.source != request.source or not allowed(baseline, request.mode):
         raise ProviderError(
             "invalid_response", "The provider returned an incompatible baseline route."
@@ -487,7 +500,12 @@ async def nearest_plan(request, router, machines, departure, deadline, label_all
             and allowed(journey, "walk")
             and not eligibility(machine, now_ms(), journey.arrival, request.dwell)
         ):
-            options.append(option(journey, journey, machine, "Walk to the return point"))
+            reason = (
+                "At the same mapped walking point"
+                if journey.legs and all(leg.distance == 0 for leg in journey.legs)
+                else "Walk to the return point"
+            )
+            options.append(option(journey, journey, machine, reason))
 
     await asyncio.gather(*(walk(machine) for machine in candidates))
     options = [
