@@ -31,7 +31,7 @@ On 5 December 2026, authenticated Render checks exercised the default two-minute
 
 Regression tests cover both ends of a transit journey when OneMap has no transit itinerary for the machine pin, missed onward departures, a short journey with walking access only, failure to resolve one endpoint, and a freshly checked area following a previous finder failure. Additional tests cover a machine beyond the initial 1.5 km radius and a tenth candidate when the first nine are closed on arrival, and a destination stop that needs rebuilding after an origin machine reveals a faster ordinary train.
 
-Marina Barrage reproduced an empty nearest search at 21:57 SGT. The official finder showed Jasons Deli Marina Bay Sands as “In Operation” with separate Mon–Thu and Fri–Sun/public-holiday hours. The original parser discarded the entire schedule. Tests now cover Saturday evening eligibility, Monday closing time, an incomplete weekday listing and a return that would run past closing.
+Marina Barrage reproduced an empty nearest search at 21:57 SGT. The official finder showed Jasons Deli Marina Bay Sands as “In Operation” with separate Mon–Thu and Fri–Sun/public-holiday hours. The original parser discarded the entire schedule. On the deployed weekday-hours fix, the same nearest search returned Jasons Deli at 1,757 m walking distance. A mixed-mode journey from Marina Barrage to Gardens by the Bay MRT included the same machine on a walking itinerary at +33 minutes. Both responses contained a fresh “In Operation” label. Tests now cover Saturday evening eligibility, Monday closing time, an incomplete weekday listing and a return that would run past closing.
 
 ## Automated
 
