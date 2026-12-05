@@ -1418,7 +1418,7 @@ button:active {
     max-width: calc(100% - 24px);
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .app-shell {
     height: auto;
     min-height: 100dvh;
@@ -1672,4 +1672,122 @@ dialog.modal-backdrop {
 }
 dialog.modal-backdrop::backdrop {
   background: transparent;
+}
+
+.map-canvas {
+  position: absolute;
+  inset: 0;
+}
+.line-badge {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  border: 2px solid;
+  border-radius: 6px;
+  background: #fff;
+  padding: 1px 5px;
+  white-space: nowrap;
+  font-weight: 750;
+  color: #172e29;
+  box-shadow: 0 1px 4px #0003;
+}
+.task-switch {
+  display: flex;
+  gap: 3px;
+  padding: 4px;
+  background: #eff4f0;
+  border-radius: 12px;
+  margin-top: 16px;
+}
+.task-switch button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+  padding: 11px 6px;
+  font-weight: 650;
+  color: #425a50;
+}
+.task-switch button[aria-pressed="true"] {
+  background: white;
+  color: #174d3e;
+  box-shadow: 0 1px 4px #173c2926;
+}
+.familiar {
+  margin: 18px 24px;
+  color: #23493c;
+  font-size: 14px;
+}
+.familiar summary {
+  font-weight: 650;
+  cursor: pointer;
+  padding: 8px 0;
+}
+.saved-row,
+.familiar form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.saved-row button,
+.familiar form button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #d6e2d9;
+  border-radius: 8px;
+  background: white;
+  color: #244e40;
+  padding: 9px;
+}
+.saved-row button:first-child,
+.familiar label {
+  flex: 1;
+  min-width: 0;
+}
+.familiar label {
+  font-size: 12px;
+}
+.familiar input {
+  display: block;
+  width: 100%;
+  border: 1px solid #c4d5cb;
+  border-radius: 8px;
+  padding: 9px;
+  font: inherit;
+  font-size: 16px;
+}
+.familiar form {
+  align-items: flex-end;
+}
+@media (max-width: 900px) {
+  .workspace {
+    display: flex;
+    flex-direction: column;
+  }
+  .map-panel {
+    height: auto;
+    overflow: visible;
+    z-index: 501;
+  }
+  .map-canvas {
+    position: relative;
+    height: clamp(225px, 32dvh, 340px);
+  }
+  .detail-panel {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: auto;
+    max-height: none;
+    max-width: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .map-panel:has(.detail-panel) {
+    border-bottom: 3px solid #d5e5da;
+  }
+  .map-prompt {
+    top: 10px;
+  }
 }

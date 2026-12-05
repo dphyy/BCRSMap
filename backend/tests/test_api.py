@@ -9,17 +9,15 @@ def payload(**changes):
     return {"origin": PLACES[0].model_dump(), "destination": PLACES[1].model_dump(), **changes}
 
 
-def test_demo_api_journey_and_no_secret_disclosure(tmp_path):
+def test_api_accepts_only_live_journeys_and_keeps_credentials_private(tmp_path):
     app = create_app(Settings(token="SECRET_TOKEN", db_path=str(tmp_path / "test.sqlite")))
     with TestClient(app) as client:
         config = client.get("/api/config")
         assert config.json()["routingReady"] is True
         assert "SECRET_TOKEN" not in config.text
-        response = client.post("/api/plan", json=payload())
-        assert response.status_code == 200
-        data = response.json()
-        assert data["source"] == "demo"
-        assert data["options"][0]["machine"]["source"] == "demo"
+        response = client.post("/api/plan", json=payload(source="demo"))
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_request"
         assert "Cache-Control" in response.headers
 
 

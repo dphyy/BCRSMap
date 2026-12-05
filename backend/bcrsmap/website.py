@@ -78,6 +78,17 @@ def machine_from_card(card: dict, point: Point) -> Machine:
     )
 
 
+def area_key(postal: str) -> str:
+    return "finder-area:" + hashlib.sha256(postal.encode()).hexdigest()
+
+
+def label_key(card):
+    return (
+        "finder-label:"
+        + hashlib.sha256((card["name"] + "\n" + card["address"]).encode()).hexdigest()
+    )
+
+
 class WebsiteMachines:
     def __init__(self, store: Store, maps: OneMap):
         self.store, self.maps = store, maps
@@ -174,6 +185,7 @@ class WebsiteMachines:
                         # another endpoint stalls; never reuse an earlier snapshot.
                         async with asyncio.timeout(24):
                             for query in queries:
+                                start_index = len(cards)
                                 page = await context.new_page()
                                 try:
                                     stage = "finder navigation"
@@ -236,6 +248,12 @@ class WebsiteMachines:
                                         text: el.innerText
                                     }))""")
                                     checked = now_ms()
+                                    for record in records:
+                                        self.store.set(
+                                            label_key(record),
+                                            {"status": record["status"], "checked_at": checked},
+                                            checked + 120000,
+                                        )
                                     # Bound detail clicks and geocoding to the nearest three usable cards per endpoint.
                                     for record in [
                                         r
@@ -274,7 +292,17 @@ class WebsiteMachines:
                                         ).click()
                                         await dialog.wait_for(state="hidden")
                                         record["checked_at"] = now_ms()
+                                        self.store.set(
+                                            label_key(record),
+                                            {
+                                                "status": record["status"],
+                                                "checked_at": record["checked_at"],
+                                            },
+                                            record["checked_at"] + 120000,
+                                        )
                                         cards.append(record)
+                                    completed = cards[start_index:]
+                                    self.store.set(area_key(query), completed, checked + 120000)
                                 finally:
                                     await page.close()
                     except (TimeoutError, BrowserError, ProviderError):
@@ -322,22 +350,39 @@ class WebsiteMachines:
                 await asyncio.gather(*(self.maps.nearby_postal(p) for p in search_points))
             )
         )
-        key = "website-cards:" + hashlib.sha256("\n".join(sorted(queries)).encode()).hexdigest()
-        # Cache rendered public card fields, not OneMap geocoding responses or journey coordinates.
-        cards = await cached(
-            self.store,
-            key,
-            120000,
-            lambda: self._collect(queries),
-            now_ms() + 30000,
-            valid_until=lambda records: (
-                min((r["checked_at"] for r in records), default=now_ms()) + 120000
-            ),
-        )
+        cards = []
+        missing = []
+        for query in queries:
+            area = self.store.get(area_key(query))
+            if area is None:
+                missing.append(query)
+            else:
+                cards.extend(area)
+        if missing:
+            key = "website-cards:" + hashlib.sha256("\n".join(sorted(missing)).encode()).hexdigest()
+            # Cache rendered public card fields, not OneMap geocoding responses or journey coordinates.
+            loaded = await cached(
+                self.store,
+                key,
+                120000,
+                lambda: self._collect(missing),
+                now_ms() + 30000,
+                valid_until=lambda records: (
+                    min((r["checked_at"] for r in records), default=now_ms()) + 120000
+                ),
+            )
+            cards.extend(loaded)
         result = {}
         semaphore = asyncio.Semaphore(2)
 
         async def locate(card):
+            latest = self.store.get(label_key(card))
+            if (
+                latest
+                and latest["checked_at"] >= card["checked_at"]
+                and website_state(latest["status"]) != "available"
+            ):
+                return
             if (
                 website_state(card["status"]) != "available"
                 or website_hours(card.get("hours", "")) == "unknown"

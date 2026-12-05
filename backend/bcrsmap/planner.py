@@ -71,6 +71,34 @@ async def plan(
         raise ProviderError(
             "invalid_response", "The provider returned an incompatible baseline route."
         )
+    # Query from the actual boarding station as well. Starting the transit
+    # search at a street address can produce a different set of interchanges.
+    if request.source == "live" and boardings(baseline) > 1:
+        board = next(i for i, leg in enumerate(baseline.legs) if leg.mode in RIDES)
+        if board and distance(request.origin, baseline.legs[board].origin) > 20:
+            access = baseline.legs[:board]
+            try:
+                connection = await router(
+                    baseline.legs[board].origin,
+                    request.destination,
+                    request.mode,
+                    access[-1].arrival,
+                    min(deadline, now_ms() + 4500),
+                )
+                if (
+                    connection.source == request.source
+                    and allowed(connection, request.mode)
+                    and connection.departure >= access[-1].arrival
+                    and connection.arrival < baseline.arrival
+                ):
+                    baseline = Journey(
+                        legs=access + connection.legs,
+                        departure=departure,
+                        arrival=connection.arrival,
+                        source=request.source,
+                    )
+            except ProviderError:
+                pass  # The direct itinerary is still usable.
     output = Plan(
         baseline=option(baseline, baseline),
         options=[],

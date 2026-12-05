@@ -265,3 +265,31 @@ async def test_later_search_failure_preserves_only_completed_current_cards(monke
     browser.close.assert_awaited_once()
     assert store.claim("website-browser", "next", now_ms() + 1000, now_ms())
     store.close()
+
+
+async def test_nearest_reuses_area_but_respects_a_newer_full_label():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines, area_key, label_key
+
+    now = now_ms()
+    maps = AsyncMock()
+    maps.nearby_postal.return_value = "123456"
+    maps.search.return_value = [PLACES[0]]
+    store = Store()
+    lookup = WebsiteMachines(store, maps)
+    lookup._collect = AsyncMock()
+    card = {
+        "name": "Point",
+        "address": "Test 123456",
+        "status": "In Operation",
+        "hours": "24 Hrs",
+        "checked_at": now - 30000,
+    }
+    store.set(area_key("123456"), [card], now + 90000)
+    assert len(await lookup.get(PLACES[:1])) == 1
+    store.set(label_key(card), {"status": "Bin Full", "checked_at": now}, now + 120000)
+    assert await lookup.get(PLACES[:1]) == []
+    lookup._collect.assert_not_awaited()
+    store.close()

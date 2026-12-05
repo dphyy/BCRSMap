@@ -12,7 +12,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import demo
 from .config import ROOT, Settings
 from .models import PlanRequest, ProviderError, now_ms
 from .network import Network
@@ -104,7 +103,6 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             "machinesReady": settings.machine_source == "website" or bool(settings.feed_url),
             "machineSource": settings.machine_source,
             "backend": "Python / FastAPI",
-            "places": [p.model_dump() for p in demo.PLACES],
         }
 
     @app.get("/api/health")
@@ -112,28 +110,22 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         return {"status": "ok", "backend": "python", "version": "0.1.0"}
 
     @app.get("/api/search")
-    async def search(q: str = Query(min_length=2, max_length=100), source: str = "demo"):
-        if source == "demo":
-            return [p.model_dump() for p in demo.PLACES if q.lower() in p.name.lower()]
+    async def search(q: str = Query(min_length=2, max_length=100), source: str = "live"):
         if source != "live":
-            raise ProviderError("invalid_request", "Choose live or demo mode.")
+            raise ProviderError("invalid_request", "Only live journeys are supported.")
         return [p.model_dump() for p in await app.state.maps.search(q)]
 
     @app.get("/api/machines")
-    async def machine_directory(source: str = "demo"):
-        if source not in {"demo", "live"}:
-            raise ProviderError("invalid_request", "Choose live or demo mode.")
-        machines = (
-            demo.machines()
-            if source == "demo"
-            else []
-            if settings.machine_source == "website"
-            else await app.state.machines.get()
-        )
+    async def machine_directory(source: str = "live"):
+        if source != "live":
+            raise ProviderError("invalid_request", "Only live journeys are supported.")
+        machines = [] if settings.machine_source == "website" else await app.state.machines.get()
         return [m.model_dump(by_alias=True) for m in machines]
 
     @app.post("/api/plan")
     async def journey(payload: PlanRequest, request: Request):
+        if payload.source != "live":
+            raise ProviderError("invalid_request", "Only live journeys are supported.")
         if payload.departure is not None and abs(payload.departure - now_ms()) > 60000:
             raise ProviderError(
                 "invalid_request", "This prototype plans departures now. Please start a new search."
@@ -154,26 +146,24 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             raise ProviderError("busy", "Please wait a moment before starting another journey.")
 
         async def run():
-            router = demo.route if payload.source == "demo" else app.state.maps.route
+            router = app.state.maps.route
 
             async def directory():
-                if payload.source == "demo":
-                    return demo.machines()
                 if settings.machine_source == "website":
                     return await app.state.website.get([payload.origin, payload.destination])
                 return await app.state.machines.get()
 
             try:
                 async with asyncio.timeout(47):
-                    nearby = (
-                        app.state.website.get
-                        if settings.machine_source == "website" and payload.source == "live"
-                        else None
-                    )
+                    nearby = app.state.website.get if settings.machine_source == "website" else None
                     result = await plan(payload, router, directory, nearby=nearby)
                     if payload.source == "live" and not payload.nearest and payload.mode != "walk":
                         app.state.maps.remember_route(
-                            payload.origin, payload.destination, payload.mode, result.baseline
+                            payload.origin,
+                            payload.destination,
+                            payload.mode,
+                            result.baseline,
+                            improved=True,
                         )
                     return result
             except TimeoutError as exc:

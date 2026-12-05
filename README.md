@@ -7,11 +7,12 @@ A personal Singapore journey planner with a **Python backend**. Compare an ordin
 - FastAPI + SQLite backend; React/TypeScript + Leaflet frontend.
 - Live OneMap address search and ordinary mixed-transit, MRT/LRT, bus and walking routes.
 - Live return journeys using the official Return Right website: operating machines, access hours, timed detours and refresh. A real Raffles Hall–UTown walking journey has been verified.
-- Separate **demo** journeys with synthetic machines for trying all modes, stopovers and unavailable-machine fallback.
+- Journey search includes existing MRT–bus transfers by default. Compare added minutes against the fastest catchable ordinary itinerary found.
+- Nearest machine search compares walking distances to available nearby machines. Familiar routes can be named and saved on this device.
 - Shared provider rate limits, retry cooldowns, request budgets and machine caching.
 - Responsive web interface, map pins, keyboard search and installable app shell.
 
-**Website labels drive live availability:** “In Operation” is eligible; “Filling Fast” and “Bin Full” are excluded. The app reads rendered public cards in a local Chromium browser, checks access hours, and geocodes their published addresses. It shows website check time; the latest displayed label is treated as current, without inferring an exact capacity percentage. Pins are address estimates. If collection fails, the ordinary route remains available with an explanation. Demo machines are imaginary. An optional normalized feed is also supported; see [provider setup](docs/INTEGRATIONS.md).
+**Website labels drive live availability:** “In Operation” is eligible; “Filling Fast” and “Bin Full” are excluded. The app reads rendered public cards in a local Chromium browser, checks access hours, and geocodes their published addresses. It shows website check time; the latest displayed label is treated as current, without inferring an exact capacity percentage. Pins are address estimates. If collection fails, the ordinary route remains available with an explanation. An optional normalized feed is also supported; see [provider setup](docs/INTEGRATIONS.md).
 
 ## Run locally
 
@@ -25,7 +26,7 @@ npm --prefix web run build
 uv run uvicorn bcrsmap.main:app --app-dir backend --host 127.0.0.1 --port 8765 --no-access-log
 ```
 
-Open **http://127.0.0.1:8765**. Demo mode needs no credentials. Python serves the built frontend and `/api` together. The database is created automatically at `data/local/bcrsmap.sqlite`. `make browsers` installs Chromium in ignored `data/local/browsers`; it is needed for live website collection, not demo mode. On Linux, Playwright may also require its documented system dependencies.
+Open **http://127.0.0.1:8765**. Python serves the built frontend and `/api` together. The database is created automatically at `data/local/bcrsmap.sqlite`. `make browsers` installs Chromium in ignored `data/local/browsers` for live website collection. On Linux, Playwright may also require its documented system dependencies.
 
 For live routing, copy `.env.example` to `.env.local` **only if you do not already have one**, set `ONEMAP_TOKEN`, and restart Python. Alternatively use `ONEMAP_EMAIL` plus `ONEMAP_PASSWORD` for token acquisition. An email alone cannot renew a token. Never put credentials into frontend environment variables or Git.
 
@@ -46,9 +47,9 @@ Or use `make check`. GitHub Actions runs the same checks. Tests use synthetic fi
 
 ## Personal-use boundaries
 
-Keep the server bound to `127.0.0.1`. Remote hosting needs owner authentication, HTTPS and persistent shared storage; those are not configured here. No subscriptions or hosted deployment are needed for this local prototype. API credentials remain in Python, journey history is not persisted, and only mode/extra-time preferences are saved in the browser.
+Keep the server bound to `127.0.0.1`. Remote hosting needs owner authentication, HTTPS and persistent shared storage; those are not configured here. No subscriptions or hosted deployment are needed for this local prototype. API credentials remain in Python, journey history is not persisted, and transport preferences and explicitly saved familiar routes stay in the browser.
 
-Website cards expire two minutes after their earliest check, not two minutes after a slow collection finishes. Telemetry feeds additionally require fresh original source timestamps. OneMap routes are not persistently cached pending policy review. Defaults are 2 requests/second and 300/day for OneMap, 1 request/second and 500/day for machine API requests, including those made by the website browser. These are application budgets, not statements of provider allowance. See [architecture](docs/ARCHITECTURE.md).
+Website cards expire two minutes after their earliest check, not two minutes after a slow collection finishes. Telemetry feeds additionally require fresh original source timestamps. A bounded memory cache reuses walking routes and address lookups for five minutes and catchable transit schedules for up to 30 seconds. Completed finder areas can be reused across journey and nearest-machine searches within their original two-minute lifetime. Defaults are 2 requests/second and 300/day for OneMap, 1 request/second and 500/day for machine API requests, including those made by the website browser. These are application budgets, not statements of provider allowance. See [architecture](docs/ARCHITECTURE.md).
 
 ## Project documents
 

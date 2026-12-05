@@ -5,7 +5,7 @@ from bcrsmap.planner import plan
 
 
 def request(**changes):
-    return PlanRequest(origin=demo.PLACES[0], destination=demo.PLACES[1], **changes)
+    return PlanRequest(source="demo", origin=demo.PLACES[0], destination=demo.PLACES[1], **changes)
 
 
 async def directory():
@@ -239,3 +239,51 @@ async def test_nearest_uses_walking_distance_and_skips_full_machines():
 
     result = await plan(request(nearest=True), walk, machines)
     assert [o.machine.id for o in result.options] == [b.id, a.id]
+
+
+@pytest.mark.parametrize("incoming,outgoing", [("BUS", "RAIL"), ("RAIL", "BUS")])
+async def test_machine_at_existing_transfer_keeps_the_catchable_connection(incoming, outgoing):
+    a, b, change = demo.PLACES[:3]
+    machine = demo.machines()[0].model_copy(
+        update={"lat": change.lat, "lng": change.lng, "hours": "always"}
+    )
+    now = now_ms()
+
+    def leg(mode, start, end, t1, t2):
+        return Leg(
+            mode=mode,
+            origin=start,
+            destination=end,
+            departure=t1,
+            arrival=t2,
+            distance=150,
+            instruction=end.name,
+            path=[(start.lat, start.lng), (end.lat, end.lng)],
+        )
+
+    async def router(start, end, mode, departure, deadline):
+        if mode == "walk":
+            legs = [leg("WALK", start, end, departure, departure + 60000)]
+        else:
+            legs = [
+                leg(incoming, a, change, now, now + 600000),
+                leg(outgoing, change, b, now + 1200000, now + 1800000),
+            ]
+        return Journey(legs=legs, departure=departure, arrival=legs[-1].arrival, source="demo")
+
+    async def nearby(points):
+        assert change in points
+        return [machine]
+
+    result = await plan(
+        request(detours="transfers", departure=now), router, directory, nearby=nearby
+    )
+    assert result.options[0].extra_boardings == 0
+    assert [leg.mode for leg in result.options[0].legs] == [
+        incoming,
+        "WALK",
+        "RETURN",
+        "WALK",
+        outgoing,
+    ]
+    assert result.options[0].arrival == result.baseline.arrival

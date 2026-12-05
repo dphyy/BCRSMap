@@ -59,9 +59,9 @@ export type Input = {
   source: Source;
   mode: Mode;
   returns: boolean;
-  maxExtra: number;
+  nearest: boolean;
   dwell: number;
-  detours: "endpoints" | "rail" | "any";
+  detours: "endpoints" | "transfers" | "rail" | "any";
   excluded: string[];
 };
 export const initialOrigin: Point = {

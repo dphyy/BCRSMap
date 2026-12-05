@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowDownUp,
   Bus,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -25,6 +24,7 @@ import {
   WifiOff,
   ExternalLink,
 } from "lucide-react";
+import { FamiliarRoutes } from "./FamiliarRoutes";
 import JourneyMap from "./Map";
 import {
   api,
@@ -58,20 +58,6 @@ const legIcon = (mode: string) =>
       : mode === "RETURN"
         ? Recycle
         : Footprints;
-const samples = [
-  { title: "Orchard to Raffles", a: initialOrigin, b: initialDestination },
-  {
-    title: "Tiong Bahru to City Hall",
-    a: { name: "Tiong Bahru MRT", lat: 1.2865, lng: 103.827 },
-    b: { name: "City Hall MRT", lat: 1.2929, lng: 103.8526 },
-  },
-  {
-    title: "Tampines to Expo",
-    a: { name: "Tampines MRT", lat: 1.3545, lng: 103.9453 },
-    b: { name: "Expo MRT", lat: 1.335, lng: 103.9635 },
-  },
-];
-
 function LocationField({
   label,
   point,
@@ -110,13 +96,7 @@ function LocationField({
       )
         .then((r) => {
           setResults(r);
-          setMessage(
-            r.length
-              ? ""
-              : source === "demo"
-                ? "Try Orchard, City Hall, or choose a map pin."
-                : "No matching address. Try a postal code.",
-          );
+          setMessage(r.length ? "" : "No matching address. Try a postal code.");
         })
         .catch((e) => {
           if (e.name !== "AbortError") setMessage(e.message);
@@ -243,12 +223,12 @@ function App() {
   const helpDialog = useRef<HTMLDialogElement>(null);
   const [origin, setOrigin] = useState(initialOrigin),
     [destination, setDestination] = useState(initialDestination);
-  const [source, setSource] = useState<Source>("demo"),
+  const source = "live";
+  const [nearest, setNearest] = useState(false),
     [mode, setMode] = useState<Mode>("mixed"),
     [returns, setReturns] = useState(true),
-    [maxExtra, setMaxExtra] = useState(10),
     [dwell, setDwell] = useState(3),
-    [detours, setDetours] = useState<Input["detours"]>("endpoints");
+    [detours, setDetours] = useState<Input["detours"]>("transfers");
   const [plan, setPlan] = useState<Plan | null>(null),
     [selected, setSelected] = useState<Option | null>(null),
     [machines, setMachines] = useState<Machine[]>([]),
@@ -279,7 +259,7 @@ function App() {
     source,
     mode,
     returns,
-    maxExtra,
+    nearest,
     dwell,
     detours,
     excluded,
@@ -290,6 +270,8 @@ function App() {
     request.current?.abort();
     setLoading(false);
     setPlan(null);
+    setMachineDetail(null);
+    setMachines([]);
     setSelected(null);
     setDetail(false);
     setError("");
@@ -312,17 +294,6 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    setMachines([]);
-    if (!returns) return;
-    api<Machine[]>(`/api/machines?source=${source}`, {
-      signal: controller.signal,
-    })
-      .then(setMachines)
-      .catch(() => {});
-    return () => controller.abort();
-  }, [source, returns]);
-  useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(""), 5000);
     return () => clearTimeout(id);
@@ -339,7 +310,6 @@ function App() {
       try {
         const p = JSON.parse(saved);
         if (["mixed", "rail", "bus", "walk"].includes(p.mode)) setMode(p.mode);
-        if ([5, 10, 15, 20, 30].includes(p.maxExtra)) setMaxExtra(p.maxExtra);
       } catch {
         /* Ignore invalid device-local settings. */
       }
@@ -365,7 +335,7 @@ function App() {
     try {
       localStorage.setItem(
         "bcrsmap-preferences",
-        JSON.stringify({ mode: payload.mode, maxExtra: payload.maxExtra }),
+        JSON.stringify({ mode: payload.mode }),
       );
     } catch {
       /* Device storage may be disabled. */
@@ -380,7 +350,7 @@ function App() {
       if (sequence !== version.current) return;
       setPlan(result);
       setSelected(result.options[0] || result.baseline);
-      if (result.machines.length) setMachines(result.machines);
+      setMachines(result.machines);
       setClock(Date.now());
       if (overrides.excluded?.length)
         setToast(
@@ -392,19 +362,18 @@ function App() {
       if (
         sequence === version.current &&
         !(e instanceof DOMException && e.name === "AbortError")
-      )
+      ) {
+        setPlan(null);
+        setSelected(null);
+        setMachines([]);
         setError(
           e instanceof Error ? e.message : "Unable to plan this journey.",
         );
+      }
     } finally {
       if (sequence === version.current) setLoading(false);
     }
   }
-  const changeSource = (s: Source) => {
-    invalidate();
-    setSource(s);
-    setMachineDetail(null);
-  };
   const choosePoint = (p: Point) => {
     if (p.lat < 1.15 || p.lat > 1.48 || p.lng < 103.59 || p.lng > 104.1) {
       setToast("Choose a point in Singapore.");
@@ -447,6 +416,16 @@ function App() {
       { timeout: 10000 },
     );
   };
+  useEffect(() => {
+    if (picking && window.matchMedia("(max-width: 900px)").matches)
+      document.querySelector(".map-panel")?.scrollIntoView({ block: "start" });
+  }, [picking]);
+  useEffect(() => {
+    if (detail && window.matchMedia("(max-width: 900px)").matches)
+      document
+        .querySelector(".detail-panel")
+        ?.scrollIntoView({ block: "start" });
+  }, [detail, selected]);
   const selectedFresh = !selected?.machine || isFresh(selected.machine, clock);
   const routeCard = (o: Option, index: number) => (
     <button
@@ -467,8 +446,9 @@ function App() {
               : "ALTERNATIVE"}
         </span>
         <span className="extra">
-          {o.extraMinutes >= 0 ? "+" : ""}
-          {Math.ceil(o.extraMinutes)} min
+          {nearest
+            ? Math.round(o.legs.reduce((n, l) => n + l.distance, 0)) + " m"
+            : "+" + Math.ceil(o.extraMinutes) + " min"}
         </span>
       </div>
       <div className="card-title">
@@ -497,13 +477,11 @@ function App() {
         className={`availability ${o.machine && isFresh(o.machine, clock) && online ? "" : "stale"}`}
       >
         <span />
-        {source === "demo"
-          ? "Demo availability"
-          : o.machine && isFresh(o.machine, clock) && online
-            ? o.machine.capacity.basis === "website"
-              ? "Website reports In Operation"
-              : "Reported available"
-            : "Status needs refreshing"}
+        {o.machine && isFresh(o.machine, clock) && online
+          ? o.machine.capacity.basis === "website"
+            ? "Website reports In Operation"
+            : "Reported available"
+          : "Status needs refreshing"}
         <ChevronRight size={16} />
       </div>
     </button>
@@ -522,44 +500,15 @@ function App() {
           <span className="country">Singapore</span>
         </a>
         <nav>
-          <button
-            className="nav-active"
-            onClick={() => {
-              setHelp(false);
-              setDetail(false);
-            }}
-          >
-            Plan a journey
-          </button>
           <button onClick={() => setHelp(true)}>How it works</button>
         </nav>
-        <div className="source-switch" aria-label="Data source">
-          <button
-            className={source === "demo" ? "active" : ""}
-            onClick={() => changeSource("demo")}
-          >
-            Demo
-          </button>
-          <button
-            className={source === "live" ? "active" : ""}
-            onClick={() => changeSource("live")}
-          >
-            Live
-          </button>
-        </div>
       </header>
       <div className={`source-banner ${source === "live" ? "live" : ""}`}>
         <Info size={15} />
         <span>
-          {source === "demo"
-            ? "Demo mode — illustrative routes and return points. Explore the experience; don’t use this for real journeys."
-            : !config.routingReady
-              ? "Live routing needs OneMap credentials. Try the demo while you set up the backend."
-              : config.machinesReady
-                ? config.machineSource === "website"
-                  ? "Live OneMap routes · machine statuses checked on the Return Right website when you plan."
-                  : "Live OneMap routes and configured machine feed. Availability may change before arrival."
-                : "Live OneMap routes are connected. BCRS availability is not connected yet; return recommendations are unavailable."}
+          {!config.routingReady
+            ? "Live routing requires OneMap credentials."
+            : "Live routes from OneMap · Machine status from Return Right"}
         </span>
         {!online && (
           <strong>
@@ -570,13 +519,22 @@ function App() {
       <main className="workspace">
         <aside className="planner-panel">
           <div className="intro">
-            <span className="eyebrow">LESS DETOUR. MORE RETURN.</span>
-            <h1>A return on your way.</h1>
-            <p>
-              Find a convenient bottle return along
-              <br className="desktop-break" /> the journey you’re already
-              making.
-            </p>
+            <h1>{nearest ? "Find a return machine" : "Plan your journey"}</h1>
+            <div className="task-switch" aria-label="Planner">
+              {["Plan a journey", "Nearest machine"].map((label, i) => (
+                <button
+                  key={label}
+                  aria-pressed={nearest === Boolean(i)}
+                  onClick={() => {
+                    invalidate();
+                    setPicking(null);
+                    setNearest(Boolean(i));
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           <section className="journey-form" aria-label="Plan your journey">
             <div className="locations">
@@ -591,154 +549,148 @@ function App() {
                 }}
                 onPin={() => setPicking("origin")}
               />
-              <div className="location-divider" />
-              <LocationField
-                onDraftChange={draftDestination}
-                label="To"
-                point={destination}
-                source={source}
-                onChange={(p) => {
-                  invalidate();
-                  setDestination(p);
-                }}
-                onPin={() => setPicking("destination")}
-              />
-              <button
-                className="swap"
-                title="Swap locations"
-                aria-label="Swap locations"
-                onClick={() => {
-                  invalidate();
-                  setOrigin(destination);
-                  setDestination(origin);
-                }}
-              >
-                <ArrowDownUp size={16} />
-              </button>
+              {!nearest && (
+                <>
+                  <div className="location-divider" />
+                  <LocationField
+                    onDraftChange={draftDestination}
+                    label="To"
+                    point={destination}
+                    source={source}
+                    onChange={(p) => {
+                      invalidate();
+                      setDestination(p);
+                    }}
+                    onPin={() => setPicking("destination")}
+                  />
+                  <button
+                    className="swap"
+                    title="Swap locations"
+                    aria-label="Swap locations"
+                    onClick={() => {
+                      invalidate();
+                      setOrigin(destination);
+                      setDestination(origin);
+                    }}
+                  >
+                    <ArrowDownUp size={16} />
+                  </button>
+                </>
+              )}
             </div>
             <button className="location-shortcut" onClick={locate}>
               <LocateFixed size={14} /> Use my current location
             </button>
-            <div className="mode-switch" aria-label="Transport preference">
-              {(Object.keys(modeNames) as Mode[]).map((m) => {
-                const Icon = icons[m];
-                return (
-                  <button
-                    key={m}
-                    aria-pressed={mode === m}
-                    className={mode === m ? "active" : ""}
-                    onClick={() => {
-                      invalidate();
-                      setMode(m);
-                    }}
-                  >
-                    <Icon size={19} />
-                    <span>{modeNames[m]}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              className={`return-toggle ${returns ? "enabled" : ""}`}
-              role="switch"
-              aria-checked={returns}
-              onClick={() => {
-                invalidate();
-                setReturns(!returns);
-              }}
-            >
-              <span className="return-icon">
-                <Recycle size={24} />
-              </span>
-              <span>
-                <strong>I have containers to return</strong>
-                <small>Include a return point in my journey</small>
-              </span>
-              <span className="toggle-track">
-                <i />
-              </span>
-            </button>
-            {returns && (
-              <div className="preferences">
-                <label>
-                  <span>Extra time I can spare</span>
-                  <div className="select-wrap">
-                    <select
-                      aria-label="Maximum extra time"
-                      value={maxExtra}
-                      onChange={(e) => {
-                        invalidate();
-                        setMaxExtra(Number(e.target.value));
-                      }}
-                    >
-                      {[5, 10, 15, 20, 30].map((n) => (
-                        <option key={n} value={n}>
-                          Up to {n} minutes
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown size={16} />
+            {!nearest && (
+              <>
+                <div className="mode-switch" aria-label="Transport preference">
+                  {(Object.keys(modeNames) as Mode[]).map((m) => {
+                    const Icon = icons[m];
+                    return (
+                      <button
+                        key={m}
+                        aria-pressed={mode === m}
+                        className={mode === m ? "active" : ""}
+                        onClick={() => {
+                          invalidate();
+                          setMode(m);
+                        }}
+                      >
+                        <Icon size={19} />
+                        <span>{modeNames[m]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  className={`return-toggle ${returns ? "enabled" : ""}`}
+                  role="switch"
+                  aria-checked={returns}
+                  onClick={() => {
+                    invalidate();
+                    setReturns(!returns);
+                  }}
+                >
+                  <span className="return-icon">
+                    <Recycle size={24} />
+                  </span>
+                  <span>
+                    <strong>I have containers to return</strong>
+                    <small>Include a return point in my journey</small>
+                  </span>
+                  <span className="toggle-track">
+                    <i />
+                  </span>
+                </button>
+                {returns && (
+                  <div className="preferences">
+                    <details>
+                      <summary>
+                        <Settings2 size={15} /> Stopover preferences
+                        <ChevronDown size={15} />
+                      </summary>
+                      <label>
+                        <span>Transit interruptions</span>
+                        <div className="select-wrap">
+                          <select
+                            aria-label="Transit interruptions"
+                            value={detours}
+                            onChange={(e) => {
+                              invalidate();
+                              setDetours(e.target.value as Input["detours"]);
+                            }}
+                          >
+                            <option value="transfers">
+                              Include existing MRT–bus transfers
+                            </option>
+                            <option value="endpoints">
+                              Before or after transit only
+                            </option>
+                            <option value="rail">Allow rail stopovers</option>
+                            <option value="any">
+                              Allow bus and rail stopovers
+                            </option>
+                          </select>
+                          <ChevronDown size={16} />
+                        </div>
+                      </label>
+                      <label>
+                        <span>Time to return containers</span>
+                        <div className="select-wrap">
+                          <select
+                            aria-label="Return time allowance"
+                            value={dwell}
+                            onChange={(e) => {
+                              invalidate();
+                              setDwell(Number(e.target.value));
+                            }}
+                          >
+                            {[2, 3, 5, 10].map((n) => (
+                              <option value={n} key={n}>
+                                {n} minutes
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown size={16} />
+                        </div>
+                      </label>
+                      <p>
+                        Walking and onward waiting are included. Bus
+                        interruptions receive a higher inconvenience penalty.
+                      </p>
+                    </details>
                   </div>
-                </label>
-                <details>
-                  <summary>
-                    <Settings2 size={15} /> Stopover preferences
-                    <ChevronDown size={15} />
-                  </summary>
-                  <label>
-                    <span>Transit interruptions</span>
-                    <div className="select-wrap">
-                      <select
-                        aria-label="Transit interruptions"
-                        value={detours}
-                        onChange={(e) => {
-                          invalidate();
-                          setDetours(e.target.value as Input["detours"]);
-                        }}
-                      >
-                        <option value="endpoints">
-                          Before or after transit only
-                        </option>
-                        <option value="rail">Allow rail stopovers</option>
-                        <option value="any">
-                          Allow bus and rail stopovers
-                        </option>
-                      </select>
-                      <ChevronDown size={16} />
-                    </div>
-                  </label>
-                  <label>
-                    <span>Time to return containers</span>
-                    <div className="select-wrap">
-                      <select
-                        aria-label="Return time allowance"
-                        value={dwell}
-                        onChange={(e) => {
-                          invalidate();
-                          setDwell(Number(e.target.value));
-                        }}
-                      >
-                        {[2, 3, 5, 10].map((n) => (
-                          <option value={n} key={n}>
-                            {n} minutes
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown size={16} />
-                    </div>
-                  </label>
-                  <p>
-                    Walking and onward waiting are included. Bus interruptions
-                    receive a higher inconvenience penalty.
-                  </p>
-                </details>
-              </div>
+                )}
+              </>
             )}
             <button
               className="primary-button find-button"
               onClick={() => search()}
               disabled={
-                loading || !online || drafts.origin || drafts.destination
+                loading ||
+                !online ||
+                drafts.origin ||
+                (!nearest && drafts.destination)
               }
             >
               {loading ? (
@@ -746,9 +698,13 @@ function App() {
               ) : (
                 <Search size={18} />
               )}{" "}
-              {loading ? "Comparing your options…" : "Find my route"}
+              {loading
+                ? "Finding routes…"
+                : nearest
+                  ? "Find nearest machine"
+                  : "Find my route"}
             </button>
-            {(drafts.origin || drafts.destination) && (
+            {(drafts.origin || (!nearest && drafts.destination)) && (
               <p className="result-note">
                 Select a search result or place a map pin before planning.
               </p>
@@ -757,6 +713,19 @@ function App() {
               <Clock3 size={13} /> Leaving now · Singapore time
             </div>
           </section>
+          {!nearest && (
+            <FamiliarRoutes
+              origin={origin}
+              destination={destination}
+              dirty={drafts.origin || drafts.destination}
+              onChoose={(a, b) => {
+                invalidate();
+                setOrigin(a);
+                setDestination(b);
+                search({ origin: a, destination: b, excluded: [] });
+              }}
+            />
+          )}
           {error && (
             <div className="error" role="alert">
               <Info size={18} />
@@ -775,7 +744,13 @@ function App() {
             ) : plan ? (
               <>
                 <div className="results-heading">
-                  <h2>{returns ? "Your return options" : "Your journey"}</h2>
+                  <h2>
+                    {nearest
+                      ? "Nearby machines"
+                      : returns
+                        ? "Your return options"
+                        : "Your journey"}
+                  </h2>
                   <span>
                     {plan.options.length
                       ? `${plan.options.length} found`
@@ -784,8 +759,8 @@ function App() {
                         : "Ready"}
                   </span>
                 </div>
-                {returns && plan.options.map(routeCard)}
-                {returns && !plan.options.length && (
+                {(nearest || returns) && plan.options.map(routeCard)}
+                {!nearest && returns && !plan.options.length && (
                   <div className="empty-state">
                     <Recycle size={26} />
                     <h3>
@@ -796,28 +771,30 @@ function App() {
                     <p>
                       {plan.availabilityError
                         ? "Your ordinary route is below. Try refreshing when the machine-status source is available."
-                        : source === "live" && !config.machinesReady
+                        : !config.machinesReady
                           ? "Your ordinary route is below. A verified machine-status feed is needed before we can recommend a return."
-                          : "No available machine fits these preferences. Try more extra time or allow a stopover."}
+                          : "No available machine fits these preferences. Try another starting point or stopover preference."}
                     </p>
                   </div>
                 )}
-                <button
-                  className={`baseline-card ${selected?.id === "baseline" ? "selected" : ""}`}
-                  onClick={() => {
-                    setSelected(plan.baseline);
-                    setDetail(true);
-                  }}
-                >
-                  <div>
-                    <span>
-                      {returns ? "WITHOUT A RETURN" : "ORDINARY ROUTE"}
-                    </span>
-                    <strong>{duration(plan.baseline)} min</strong>
-                  </div>
-                  <RouteModes option={plan.baseline} />
-                  <ChevronRight size={18} />
-                </button>
+                {!nearest && (
+                  <button
+                    className={`baseline-card ${selected?.id === "baseline" ? "selected" : ""}`}
+                    onClick={() => {
+                      setSelected(plan.baseline);
+                      setDetail(true);
+                    }}
+                  >
+                    <div>
+                      <span>
+                        {returns ? "WITHOUT A RETURN" : "ORDINARY ROUTE"}
+                      </span>
+                      <strong>{duration(plan.baseline)} min</strong>
+                    </div>
+                    <RouteModes option={plan.baseline} />
+                    <ChevronRight size={18} />
+                  </button>
+                )}
                 {plan.notices.map((n, i) => (
                   <p className="result-note" key={i}>
                     {n}
@@ -834,116 +811,53 @@ function App() {
                   </details>
                 )}
               </>
-            ) : (
-              <div className="first-use">
-                <span className="eyebrow">TRY A FAMILIAR JOURNEY</span>
-                {samples.map((s) => (
-                  <button
-                    key={s.title}
-                    onClick={() => {
-                      invalidate();
-                      setOrigin(s.a);
-                      setDestination(s.b);
-                      search({ origin: s.a, destination: s.b, excluded: [] });
-                    }}
-                  >
-                    <MapPin size={16} />
-                    {s.title}
-                    <ChevronRight size={16} />
-                  </button>
-                ))}
-                <div className="quiet-promise">
-                  <ShieldCheck size={20} />
-                  <p>
-                    Available machines. Sensible detours.
-                    <br />
-                    Your ordinary route, for comparison.
-                  </p>
-                </div>
-              </div>
-            )}
+            ) : null}
           </section>
           <footer className="panel-footer">
-            Made for everyday journeys in Singapore.
-            <br />
             Independent project · Not affiliated with BCRS.
           </footer>
         </aside>
         <section className="map-panel" aria-label="Journey map">
-          <JourneyMap
-            origin={origin}
-            destination={destination}
-            machines={machines}
-            clock={clock}
-            online={online}
-            selected={selected}
-            baseline={plan?.baseline}
-            picking={picking}
-            onPick={choosePoint}
-            onMachine={(m) => {
-              setMachineDetail(m);
-              setDetail(false);
-            }}
-          />
-          <div className="map-top-label">
-            <span className="map-tag">
-              <MapPin size={14} /> SINGAPORE
-            </span>
-            <span>
-              {source === "demo"
-                ? "Explore a sample journey"
-                : "Find your way, with OneMap"}
-            </span>
-          </div>
-          {picking && (
-            <div className="map-prompt">
-              <MapPin size={18} />
-              Tap the map to choose your{" "}
-              {picking === "origin" ? "start" : "destination"}
-              <button
-                aria-label="Cancel pin selection"
-                onClick={() => setPicking(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-          )}
-          {!plan && !detail && !machineDetail && (
-            <div className="map-welcome">
-              <div className="welcome-icon">
-                <Recycle size={28} />
+          <div className="map-canvas">
+            <JourneyMap
+              origin={origin}
+              destination={nearest ? (selected?.machine ?? null) : destination}
+              machines={machines}
+              clock={clock}
+              online={online}
+              selected={selected}
+              baseline={nearest ? undefined : plan?.baseline}
+              picking={picking}
+              onPick={choosePoint}
+              onMachine={(m) => {
+                setMachineDetail(m);
+                setDetail(false);
+              }}
+            />
+            {picking && (
+              <div className="map-prompt">
+                <MapPin size={18} />
+                Tap the map to choose your{" "}
+                {picking === "origin" ? "start" : "destination"}
+                <button
+                  aria-label="Cancel pin selection"
+                  onClick={() => setPicking(null)}
+                >
+                  <X size={18} />
+                </button>
               </div>
-              <span className="eyebrow">A SMALL STOP. A BETTER JOURNEY.</span>
-              <h2>
-                Return a little.
-                <br />
-                Keep moving.
-              </h2>
-              <p>
-                We’ll find the return that fits your day,
-                <br />
-                with less walking and fewer interruptions.
-              </p>
-              <div>
-                <span>
-                  <Check size={14} /> Compare added time
-                </span>
-                <span>
-                  <Check size={14} /> Avoid full machines
-                </span>
-              </div>
+            )}
+            <div className="map-legend">
+              <span>
+                <i className="legend-available" />
+                {"Reported available"}
+              </span>
+              <span>
+                <i className="legend-full" />
+                Unavailable
+              </span>
+              <span className="legend-route">— Journey</span>
             </div>
-          )}
-          <div className="map-legend">
-            <span>
-              <i className="legend-available" />
-              {source === "demo" ? "Sample available" : "Reported available"}
-            </span>
-            <span>
-              <i className="legend-full" />
-              Unavailable
-            </span>
-            <span className="legend-route">— Journey</span>
           </div>
           {detail && selected && (
             <div className="detail-panel">
@@ -973,7 +887,7 @@ function App() {
                   {time(selected.departure)} – {time(selected.arrival)}
                 </p>
                 <span className="reason-pill">{selected.reason}</span>
-                {selected.machine && (
+                {!nearest && selected.machine && (
                   <p className="detail-extra">
                     {selected.extraMinutes >= 0 ? "+" : ""}
                     {Math.ceil(selected.extraMinutes)} min compared with your
@@ -986,18 +900,14 @@ function App() {
                   <ShieldCheck size={20} />
                   <div>
                     <strong>
-                      {source === "demo"
-                        ? "Illustrative availability"
-                        : selectedFresh && online
-                          ? selected.machine.capacity.basis === "website"
-                            ? "Website reports In Operation"
-                            : "Reported available"
-                          : "Refresh before you go"}
+                      {selectedFresh && online
+                        ? selected.machine.capacity.basis === "website"
+                          ? "Website reports In Operation"
+                          : "Reported available"
+                        : "Refresh before you go"}
                     </strong>
                     <p>
-                      {source === "demo"
-                        ? "This is a sample return point."
-                        : `Checked ${Math.max(0, Math.floor((clock - selected.machine.capacity.fetchedAt) / 60000))} min ago. Refresh before you leave.`}
+                      {`Checked ${Math.max(0, Math.floor((clock - selected.machine.capacity.fetchedAt) / 60000))} min ago. Refresh before you leave.`}
                     </p>
                   </div>
                 </div>
@@ -1054,7 +964,10 @@ function App() {
                   </span>
                   <div>
                     <span className="step-time">{time(selected.arrival)}</span>
-                    <strong>Arrive at {destination.name}</strong>
+                    <strong>
+                      Arrive at{" "}
+                      {nearest ? selected.machine?.name : destination.name}
+                    </strong>
                   </div>
                 </li>
               </ol>
@@ -1064,9 +977,7 @@ function App() {
                     className="primary-button"
                     onClick={() => {
                       setToast(
-                        source === "demo"
-                          ? "Demo return completed. Your onward journey is shown above."
-                          : "Return noted for this session. Continue with the onward journey.",
+                        "Return noted for this session. Continue with the onward journey.",
                       );
                     }}
                   >
@@ -1086,9 +997,9 @@ function App() {
                 </div>
               )}
               <p className="detail-disclaimer">
-                {source === "demo"
-                  ? "Demo routes are approximate illustrations, not navigation instructions."
-                  : "Follow signs and actual station access. Times are estimates; check availability again before departure."}
+                {
+                  "Follow signs and actual station access. Times are estimates; check availability again before departure."
+                }
               </p>
             </div>
           )}
@@ -1101,9 +1012,7 @@ function App() {
               >
                 <X size={18} />
               </button>
-              <span className="eyebrow">
-                {source === "demo" ? "SAMPLE RETURN POINT" : "RETURN POINT"}
-              </span>
+              <span className="eyebrow">{"RETURN POINT"}</span>
               <h3>{machineDetail.name}</h3>
               <p>{machineDetail.address}</p>
               {machineDetail.capacity.fillPercent != null && (
@@ -1199,23 +1108,21 @@ function App() {
               <section>
                 <h3>Your transport preferences matter</h3>
                 <p>
-                  Start with returns before or after transit. Rail stopovers are
-                  optional; bus interruptions carry a larger inconvenience
-                  penalty.
+                  Look for returns near your endpoints or an existing MRT–bus
+                  transfer. Rail stopovers are optional; bus interruptions carry
+                  a larger inconvenience penalty.
                 </p>
               </section>
             </div>
             <div>
               <Navigation />
               <section>
-                <h3>Demo and live stay separate</h3>
+                <h3>Machine status</h3>
                 <p>
-                  Demo routes and machines are synthetic. Live routes use
-                  OneMap. Website mode reads the official finder’s labels. In
-                  Operation means accepting containers; Filling Fast and Bin
-                  Full are excluded. The latest website label is used as the
-                  current status, with its check time shown. Cached labels
-                  expire after two minutes.
+                  BCRSMap reads the official finder’s labels. In Operation means
+                  accepting containers; Filling Fast and Bin Full are excluded.
+                  The latest website label is used as the current status, with
+                  its check time shown. Cached labels expire after two minutes.
                 </p>
               </section>
             </div>

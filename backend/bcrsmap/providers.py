@@ -184,9 +184,15 @@ class OneMap:
             )
             return self._token
 
-    def remember_route(self, origin, destination, mode, journey):
+    def remember_route(self, origin, destination, mode, journey, *, improved=False):
         key = ("schedule", origin.lat, origin.lng, destination.lat, destination.lng, mode)
-        self._reads[key] = (now_ms() + 30000, journey)
+        expires = now_ms() + 30000
+        if improved:
+            previous = self._reads.get(key)
+            if not previous or previous[1].arrival <= journey.arrival:
+                return
+            expires = previous[0]
+        self._reads[key] = (expires, journey)
         self._reads.move_to_end(key)
         if len(self._reads) > 256:
             self._reads.popitem(last=False)

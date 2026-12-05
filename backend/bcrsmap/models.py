@@ -80,7 +80,7 @@ class PlanRequest(Model):
     dwell: int = Field(default=3, ge=1, le=20)
     detours: Literal["endpoints", "transfers", "rail", "any"] = "endpoints"
     departure: int | None = None
-    source: Source = "demo"
+    source: Source = "live"
     nearest: bool = False
     excluded: list[str] = Field(default_factory=list, max_length=30)
 

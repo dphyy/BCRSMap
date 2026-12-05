@@ -3,11 +3,30 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { isFresh, type Machine, type Option, type Point } from "./types";
 
+function railColour(line: string | undefined, instruction: string) {
+  const colours: [RegExp, string][] = [
+    [/^(NS|NSL)$|NORTH SOUTH LINE/, "#d42e12"],
+    [/^(CC|CCL|CE)$|CIRCLE LINE/, "#e99617"],
+    [/^(EW|EWL|CG)$|EAST WEST LINE/, "#009645"],
+    [/^(NE|NEL)$|NORTH EAST LINE/, "#9900aa"],
+    [/^(DT|DTL)$|DOWNTOWN LINE/, "#005ec4"],
+    [/^(TE|TEL)$|THOMSON EAST COAST LINE/, "#9d5b25"],
+    [/^(BP|PE|PW|SE|SW)$|LRT/, "#708472"],
+  ];
+  return (
+    colours.find(
+      ([pattern]) =>
+        pattern.test((line || "").toUpperCase()) ||
+        pattern.test(instruction.toUpperCase().replaceAll("-", " ")),
+    )?.[1] ?? "#586678"
+  );
+}
+
 type Props = {
   clock: number;
   online: boolean;
   origin: Point;
-  destination: Point;
+  destination: Point | null;
   machines: Machine[];
   selected: Option | null;
   baseline?: Option;
@@ -81,14 +100,35 @@ export default function JourneyMap(props: Props) {
           dashArray: "5 8",
         }).addTo(group),
       );
-    props.selected?.legs.forEach((l) => {
-      if (l.path.length > 1)
-        L.polyline(l.path, {
-          color: l.mode === "WALK" ? "#377c6a" : "#174d3e",
-          weight: l.mode === "WALK" ? 4 : 6,
-          opacity: 0.95,
-          dashArray: l.mode === "WALK" ? "3 9" : undefined,
+    props.selected?.legs.forEach((leg) => {
+      if (leg.path.length < 2) return;
+      const rail = railColour(leg.line, leg.instruction);
+      const route = L.polyline(leg.path, {
+        color:
+          leg.mode === "RAIL"
+            ? rail
+            : leg.mode === "BUS"
+              ? "#215d99"
+              : "#44534f",
+        weight: leg.mode === "WALK" ? 4 : 6,
+        opacity: 0.95,
+        dashArray: leg.mode === "WALK" ? "3 8" : undefined,
+      }).addTo(group);
+      if ((leg.mode === "BUS" || leg.mode === "RAIL") && leg.line) {
+        const label = document.createElement("span");
+        label.className = "line-badge";
+        label.textContent = leg.mode === "BUS" ? `Bus ${leg.line}` : leg.line;
+        label.style.borderColor = leg.mode === "BUS" ? "#215d99" : rail;
+        L.marker(route.getCenter(), {
+          interactive: false,
+          keyboard: false,
+          icon: L.divIcon({
+            className: "line-label",
+            html: label,
+            iconSize: [0, 0],
+          }),
         }).addTo(group);
+      }
     });
     props.machines.forEach((m) => {
       const full =
@@ -112,11 +152,11 @@ export default function JourneyMap(props: Props) {
       marker.on("click", () => latest.current.onMachine(m));
     });
     pin(props.origin, "A", "origin");
-    pin(props.destination, "B", "destination");
-    const points: [number, number][] = [
-      [props.origin.lat, props.origin.lng],
-      [props.destination.lat, props.destination.lng],
-    ];
+    if (props.destination && props.destination !== props.selected?.machine)
+      pin(props.destination, "B", "destination");
+    const points: [number, number][] = [[props.origin.lat, props.origin.lng]];
+    if (props.destination)
+      points.push([props.destination.lat, props.destination.lng]);
     props.selected?.legs.forEach((l) => points.push(...l.path));
     const boundsKey = JSON.stringify(points);
     if (lastBounds.current !== boundsKey) {
