@@ -202,7 +202,11 @@ def test_same_boarding_point_offers_bishan_connection_only_when_catchable():
         source="live",
         departure=0,
         arrival=74,
-        legs=[access, leg("RAIL", boarding_stop, marina, 12, 52), leg("RAIL", marina, kent, 55, 74)],
+        legs=[
+            access,
+            leg("RAIL", boarding_stop, marina, 12, 52),
+            leg("RAIL", marina, kent, 55, 74),
+        ],
     )
     fast = Journey(
         source="live",
