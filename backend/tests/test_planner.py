@@ -287,3 +287,61 @@ async def test_machine_at_existing_transfer_keeps_the_catchable_connection(incom
         outgoing,
     ]
     assert result.options[0].arrival == result.baseline.arrival
+
+
+async def test_walk_to_first_station_has_priority_over_closer_destination_machines():
+    a, b = demo.PLACES[:2]
+    station = a.model_copy(update={"name": "First station", "lng": a.lng + 0.01})
+    sample = demo.machines()[0]
+    early = sample.model_copy(update={"id": "walkway", "lat": a.lat, "lng": a.lng + 0.005})
+    late = [
+        sample.model_copy(update={"id": str(i), "lat": b.lat, "lng": b.lng + i * 0.0001})
+        for i in range(4)
+    ]
+    now = now_ms()
+
+    async def nearby(points):
+        assert points[:2] == [a, station]
+        return [*late, early]
+
+    async def router(start, end, mode, departure, deadline):
+        def leg(kind, origin, dest, t1, t2):
+            return Leg(
+                mode=kind,
+                origin=origin,
+                destination=dest,
+                departure=departure + t1 * 60000,
+                arrival=departure + t2 * 60000,
+                instruction=dest.name,
+                distance=300,
+                path=[(origin.lat, origin.lng), (dest.lat, dest.lng)],
+            )
+
+        legs = (
+            [leg("WALK", start, end, 0, 2)]
+            if mode == "walk"
+            else [leg("WALK", start, station, 0, 10), leg("RAIL", station, end, 15, 45)]
+        )
+        return Journey(legs=legs, departure=departure, arrival=legs[-1].arrival, source="demo")
+
+    result = await plan(request(departure=now), router, directory, nearby=nearby)
+    best, *other = result.options
+    assert other
+    assert best.id == early.id
+    assert best.arrival == result.baseline.arrival
+    assert [leg.mode for leg in best.legs] == ["WALK", "RETURN", "WALK", "RAIL"]
+
+
+async def test_nearest_drops_machine_reported_full_while_routing():
+    available = demo.machines()[0]
+    latest = {available.id: True}
+
+    async def machines():
+        return [available]
+
+    async def walk(*args):
+        latest[available.id] = False
+        return await demo.route(*args)
+
+    with pytest.raises(ProviderError, match="No nearby available machine"):
+        await plan(request(nearest=True), walk, machines, label_allows=lambda m: latest[m.id])

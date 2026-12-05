@@ -79,7 +79,7 @@ def machine_from_card(card: dict, point: Point) -> Machine:
 
 
 def area_key(postal: str) -> str:
-    return "finder-area:" + hashlib.sha256(postal.encode()).hexdigest()
+    return "finder-area-v2:" + hashlib.sha256(postal.encode()).hexdigest()
 
 
 def label_key(card):
@@ -254,12 +254,13 @@ class WebsiteMachines:
                                             {"status": record["status"], "checked_at": checked},
                                             checked + 120000,
                                         )
-                                    # Bound detail clicks and geocoding to the nearest three usable cards per endpoint.
+                                    # Search all ten displayed cards. A machine on the station walk
+                                    # may be farther from the search pin than three off-path machines.
                                     for record in [
                                         r
                                         for r in records
                                         if website_state(r["status"]) == "available"
-                                    ][:3]:
+                                    ]:
                                         if not record["name"] or not record["address"]:
                                             continue
                                         record["checked_at"] = checked
@@ -328,17 +329,26 @@ class WebsiteMachines:
         finally:
             self.store.unclaim("website-browser", owner)
 
-    async def get(self, points: list[Point]) -> list[Machine]:
+    def label_allows(self, machine: Machine) -> bool:
+        # Another finder lookup can see a full bin while walking directions load.
+        latest = self.store.get(label_key({"name": machine.name, "address": machine.address}))
+        return (
+            not latest
+            or latest["checked_at"] < machine.capacity.website_checked_at
+            or website_state(latest["status"]) == "available"
+        )
+
+    async def get(self, points: list[Point], *, fresh=False) -> list[Machine]:
         try:
             async with asyncio.timeout(30):
-                return await self._get(points)
+                return await self._get(points, fresh=fresh)
         except TimeoutError as exc:
             raise ProviderError(
                 "deadline",
                 "The website check took too long. Your ordinary route is still available.",
             ) from exc
 
-    async def _get(self, points: list[Point]) -> list[Machine]:
+    async def _get(self, points: list[Point], *, fresh=False) -> list[Machine]:
         # Nearby endpoints share a small search area. Avoid fetching substantially
         # overlapping lists twice on short walks; the router still validates access.
         search_points = []
@@ -370,17 +380,22 @@ class WebsiteMachines:
 
         # Key the combined snapshot by the requested areas even if only one of
         # them completed. Repeating that search should not trigger a new browser.
-        key = "website-cards:" + hashlib.sha256("\n".join(sorted(queries)).encode()).hexdigest()
-        cards = await cached(
-            self.store,
-            key,
-            120000,
-            load_areas,
-            now_ms() + 30000,
-            valid_until=lambda rows: (
-                min((r["checked_at"] for r in rows), default=now_ms()) + 120000
-            ),
-        )
+        key = "website-cards-v2:" + hashlib.sha256("\n".join(sorted(queries)).encode()).hexdigest()
+        if fresh:
+            # An explicit nearest search must observe the finder again, even if
+            # a previous journey already cached this postal area's candidates.
+            cards = await self._collect(queries)
+        else:
+            cards = await cached(
+                self.store,
+                key,
+                120000,
+                load_areas,
+                now_ms() + 30000,
+                valid_until=lambda rows: (
+                    min((r["checked_at"] for r in rows), default=now_ms()) + 120000
+                ),
+            )
         result = {}
         semaphore = asyncio.Semaphore(2)
 

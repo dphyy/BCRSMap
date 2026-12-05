@@ -328,7 +328,7 @@ class Machines:
     def __init__(self, config: Settings, store: Store, network: Network):
         self.config, self.store, self.network = config, store, network
 
-    async def get(self) -> list[Machine]:
+    async def get(self, *, fresh=False) -> list[Machine]:
         if not self.config.feed_url:
             raise ProviderError(
                 "not_configured",
@@ -364,5 +364,7 @@ class Machines:
             # Only this snapshot's observations can participate in eligibility.
             return [m.model_dump() for m in machines]
 
-        data = await cached(self.store, key, 120000, fetch)
+        data = await fetch() if fresh else await cached(self.store, key, 120000, fetch)
+        if fresh:
+            self.store.set(key, data, now_ms() + 120000)
         return [Machine.model_validate(m) for m in data]

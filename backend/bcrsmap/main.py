@@ -151,12 +151,24 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             async def directory():
                 if settings.machine_source == "website":
                     return await app.state.website.get([payload.origin, payload.destination])
-                return await app.state.machines.get()
+                return await app.state.machines.get(fresh=payload.nearest)
 
             try:
                 async with asyncio.timeout(47):
-                    nearby = app.state.website.get if settings.machine_source == "website" else None
-                    result = await plan(payload, router, directory, nearby=nearby)
+
+                    async def website_nearby(points):
+                        return await app.state.website.get(points, fresh=payload.nearest)
+
+                    nearby = website_nearby if settings.machine_source == "website" else None
+                    result = await plan(
+                        payload,
+                        router,
+                        directory,
+                        nearby=nearby,
+                        label_allows=app.state.website.label_allows
+                        if nearby and payload.nearest
+                        else None,
+                    )
                     if payload.source == "live" and not payload.nearest and payload.mode != "walk":
                         app.state.maps.remember_route(
                             payload.origin,

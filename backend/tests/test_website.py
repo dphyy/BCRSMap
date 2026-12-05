@@ -324,3 +324,37 @@ async def test_repeat_partial_search_keeps_the_combined_snapshot():
         assert result[0].name == "First area"
     lookup._collect.assert_awaited_once_with(["123456", "654321"])
     store.close()
+
+
+async def test_nearest_bypasses_both_journey_caches_and_fails_closed():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.models import ProviderError
+    from bcrsmap.storage import Store
+    from bcrsmap.website import WebsiteMachines, area_key
+
+    maps = AsyncMock()
+    maps.nearby_postal.return_value = "123456"
+    maps.search.return_value = [PLACES[0]]
+    store = Store()
+    card = {
+        "name": "Test machine",
+        "address": "Address 123456",
+        "hours": "24 Hrs",
+        "checked_at": now_ms(),
+        "status": "In Operation",
+    }
+    store.set(area_key("123456"), [card], now_ms() + 120000)
+    lookup = WebsiteMachines(store, maps)
+    lookup._collect = AsyncMock(
+        side_effect=[
+            [{**card, "status": "Bin Full"}],
+            ProviderError("unavailable", "Finder unavailable"),
+        ]
+    )
+    assert len(await lookup.get(PLACES[:1])) == 1
+    assert await lookup.get(PLACES[:1], fresh=True) == []
+    with pytest.raises(ProviderError, match="Finder unavailable"):
+        await lookup.get(PLACES[:1], fresh=True)
+    assert lookup._collect.await_count == 2
+    store.close()
