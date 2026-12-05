@@ -10,7 +10,7 @@ The [hosted planner](https://bcrsmap.onrender.com/) requires an owner login. You
 2. Choose mixed transit, MRT/LRT, bus or walking. Switch on **Return containers**. Under **Options**, you can set how long you need at the machine and whether you’re willing to get off a bus or train for the return.
 3. Select **Find my route**. Compare the return options with the fastest ordinary journey the planner found for the same departure. Each option shows the machine, added time, walking and any extra boarding.
 
-For example, on a trip from a transit station to Raffles Hall, the planner can check for a return point on the walk to the first station, at an existing MRT–bus transfer or near your destination. The recommendation depends on the latest machine labels and the connections you can catch after returning your containers. You can save a familiar origin and destination under a name of your choice on the same device.
+For example, on a trip from **Tampines Mall to Raffles Hall**, the planner can check for a machine before you board at Tampines MRT, during an existing MRT–bus transfer or near Raffles Hall. The recommendation depends on the latest machine labels and the connections you can catch after returning your containers. You can save a familiar origin and destination under a name of your choice on the same device.
 
 ## Find a nearby machine
 
@@ -81,7 +81,7 @@ The included Blueprint runs the Python API, React frontend and headless Chromium
 2. Enter your current `ONEMAP_TOKEN` when prompted. The Blueprint generates a separate `BCRSMAP_OWNER_PASSWORD` for the website login.
 3. Confirm the preview shows one **Free** web service with no disk, then apply the Blueprint.
 4. Once the service is **Live**, open its HTTPS address. Sign in as `owner` with the generated password from the service’s **Environment** tab.
-5. Try **Nearest machine** from a starting point of your choice, then plan a journey to Raffles Hall with returns enabled. Check live labels and opening hours on the cards. An ordinary route with a machine-check error indicates the hosted service could reach OneMap but could not complete the Return Right search.
+5. Try **Nearest machine** from **Tampines Mall**. Then choose **Plan a journey**, keep Tampines Mall as your starting point, enter **Raffles Hall** as your destination and switch on **Return containers**. Check live labels and opening hours on the cards. An ordinary route with a machine-check error indicates the hosted service could reach OneMap but could not complete the Return Right search.
 
 Render sleeps after 15 minutes without incoming traffic. The first visit after that can take about a minute. Spin-downs, restarts and redeploys clear SQLite machine observations and the planner’s daily request counters. Provider quotas still apply. Saved familiar routes stay in your browser. [Render Free limits](https://render.com/docs/free)
 

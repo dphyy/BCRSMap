@@ -4,7 +4,7 @@ Local and hosted checks on 5 December 2026, Singapore time. Live results are sna
 
 ## Regional acceptance checks on Render
 
-On 5 December 2026 starting at 20:50 SGT, the hosted planner was exercised with four public search locations. Each nearest result below is the first option by routed walking distance. Each return result is the first recommended journey from a successful search. The time difference includes the three-minute return and any change in waiting time.
+On 5 December 2026 starting at 20:50 SGT, the hosted planner was exercised with four search locations. Each nearest result below is the first option by routed walking distance. Each return result is the first recommended journey from a successful search. The time difference includes the three-minute return and any change in waiting time.
 
 | Search area | First nearby result | Return journey tested | First return option |
 | --- | --- | --- | --- |
@@ -78,7 +78,7 @@ Stop the Python process with Ctrl-C. To reset the disposable application cache, 
 
 ## Live planner update, 5 December 2026
 
-On a journey to Kent Ridge, the ordinary route and three return options were evaluated at the same departure time. The fastest ordinary itinerary found in the final check transferred at Jurong East and Buona Vista. The return choices added about six minutes. With recent finder areas available, the search took 7.09 seconds and an immediate repeat took 2.01 seconds. Earlier searches requiring a fresh finder visit took about 31 seconds. The nearest-machine query reused the area and walking results and returned a nearby machine. These timings describe individual local requests.
+On a journey to Kent Ridge, the ordinary route and three return options were evaluated at the same departure time. The fastest ordinary itinerary found in the final check transferred at Jurong East and Buona Vista. The return choices added about six minutes. With recent finder areas available, the search took 7.09 seconds and an immediate repeat took 2.01 seconds. Earlier searches requiring a fresh finder visit took about 31 seconds. The nearest-machine query reused the area and walking results and returned a nearby FairPrice machine. These timings describe individual local requests.
 
 A City Hall–Changi Village search combined the East West Line and bus 19 at Tampines. The app returned three Tampines One machines during the transfer with the same estimated arrival time as the ordinary route. Tests cover both transfer directions and a missed boarding in the timetable comparison.
 
@@ -86,9 +86,6 @@ A browser check at 390 pixels wide confirmed that the map and planner stack vert
 
 ## Render Free nearest-machine search
 
-On 5 December 2026 the hosted nearest-machine endpoint returned HTTP 503 for a nearby-machine search even though the official finder listed nearby machines. After updating the collector and its time limits, authenticated searches on the Render deployment returned walking routes in both areas checked:
-
-- The first search returned three machines (38.4 seconds including address lookup).
-- The second search returned a machine at the starting point (38.0 seconds including address lookup).
+On 5 December 2026 the hosted nearest-machine endpoint returned HTTP 503 for a nearby-machine search even though the official finder listed nearby machines. After the collector and time limits were updated, the first search returned three walking routes in 38.4 seconds. A second search from another starting point found a machine at the starting block in 38.0 seconds. Both timings include address lookup.
 
 Those results and timings describe individual live checks. Results depend on the current finder labels, opening hours and walking routes.
