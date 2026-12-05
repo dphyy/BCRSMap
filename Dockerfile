@@ -14,12 +14,14 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:${PATH}"
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project && \
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && \
+    uv sync --locked --no-dev --no-install-project && \
     playwright install --with-deps --only-shell chromium && \
     chmod -R a+rX /opt/browsers && \
     useradd --create-home --uid 10001 planner && \
     command -v setpriv && \
-    uv cache clean
+    uv cache clean && \
+    rm -rf /var/lib/apt/lists/*
 COPY backend/bcrsmap/ backend/bcrsmap/
 COPY backend/migrations/ backend/migrations/
 COPY --from=frontend /web/dist/ web/dist/
