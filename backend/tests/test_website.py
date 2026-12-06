@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 from bcrsmap.demo import PLACES
-from bcrsmap.models import Observation, availability_reason, fresh, now_ms
+from bcrsmap.models import Observation, ProviderError, availability_reason, fresh, now_ms
 from bcrsmap.website import machine_from_card, website_hours, website_state
 
 
@@ -114,7 +114,7 @@ async def test_browser_request_slot_is_released_by_response_events():
     store.close()
 
 
-async def test_cached_cards_preserve_check_time_and_skip_unusable_machines():
+async def test_repeat_checks_preserve_check_time_and_skip_unusable_machines():
     from unittest.mock import AsyncMock
 
     from bcrsmap.storage import Store
@@ -152,12 +152,13 @@ async def test_cached_cards_preserve_check_time_and_skip_unusable_machines():
         assert all(
             m.capacity.website_checked_at == m.capacity.fetched_at == checked for m in result
         )
-    collector._collect.assert_awaited_once_with(["123456"])
+    assert collector._collect.await_count == 2
+    assert store.connection.execute("SELECT count(*) FROM cache").fetchone()[0] == 0
     assert maps.search.await_count == 2  # OneMap results are not persistently cached.
     store.close()
 
 
-async def test_failed_collection_is_suppressed_without_reusing_available_status():
+async def test_failed_collection_retries_without_saving_content():
     from unittest.mock import AsyncMock
 
     from bcrsmap.models import ProviderError
@@ -172,7 +173,8 @@ async def test_failed_collection_is_suppressed_without_reusing_available_status(
     for _ in range(2):
         with pytest.raises(ProviderError):
             await collector.get(PLACES[:2])
-    collector._collect.assert_awaited_once()
+    assert collector._collect.await_count == 2
+    assert store.connection.execute("SELECT count(*) FROM cache").fetchone()[0] == 0
     maps.search.assert_not_awaited()
     store.close()
 
@@ -217,12 +219,16 @@ async def test_nearby_endpoints_share_one_machine_search():
     store.close()
 
 
-async def test_later_search_failure_preserves_only_completed_current_cards(monkeypatch):
+@pytest.mark.parametrize(
+    "failure",
+    [TimeoutError(), ProviderError("unavailable", "Second search failed")],
+    ids=["timeout", "provider"],
+)
+async def test_later_search_failure_preserves_only_completed_current_cards(monkeypatch, failure):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
 
     from bcrsmap import website
-    from bcrsmap.models import ProviderError
     from bcrsmap.storage import Store
 
     record = {
@@ -245,9 +251,7 @@ async def test_later_search_failure_preserves_only_completed_current_cards(monke
     store = Store()
     collector = website.WebsiteMachines(store, None)
     record.update(checked_at=now_ms(), hours="Mon - Sun: 24 Hrs")
-    collector._read_area = AsyncMock(
-        side_effect=[[record], ProviderError("unavailable", "Second search failed")]
-    )
+    collector._read_area = AsyncMock(side_effect=[[record], failure])
     cards = await collector._collect(["123456", "654321"])
     assert len(cards) == 1
     assert cards[0]["name"] == "Current machine"
@@ -259,71 +263,33 @@ async def test_later_search_failure_preserves_only_completed_current_cards(monke
     store.close()
 
 
-async def test_nearest_reuses_area_but_respects_a_newer_full_label():
-    from unittest.mock import AsyncMock
+def test_only_overlapping_plans_receive_full_bin_updates():
+    from bcrsmap.website import WebsiteMachines
 
-    from bcrsmap.storage import Store
-    from bcrsmap.website import WebsiteMachines, area_key, label_key
-
-    now = now_ms()
-    maps = AsyncMock()
-    maps.nearby_postal.return_value = "123456"
-    maps.search.return_value = [PLACES[0]]
-    store = Store()
-    lookup = WebsiteMachines(store, maps)
-    lookup._collect = AsyncMock()
-    card = {
-        "name": "Point",
-        "address": "Test 123456",
-        "status": "In Operation",
-        "hours": "24 Hrs",
-        "checked_at": now - 30000,
-    }
-    store.set(area_key("123456"), [card], now + 90000)
-    assert len(await lookup.get(PLACES[:1])) == 1
-    store.set(label_key(card), {"status": "Bin Full", "checked_at": now}, now + 120000)
-    assert await lookup.get(PLACES[:1]) == []
-    lookup._collect.assert_not_awaited()
-    store.close()
+    lookup = WebsiteMachines(None, None)
+    checked = now_ms()
+    card = dict(name="Fixture", address="123456", status="In Operation", checked_at=checked)
+    machine = machine_from_card(card, PLACES[0])
+    neighbour = machine_from_card({**card, "name": "Second entrance"}, PLACES[0])
+    with lookup.watch_availability() as first:
+        with lookup.watch_availability() as second:
+            lookup._withdraw(card, checked + 1)
+            assert not first(machine) and not second(machine)
+            assert first(neighbour)
+        assert not first(machine)
+        newer = machine_from_card({**card, "checked_at": checked + 2}, PLACES[0])
+        assert first(newer)
+    with lookup.watch_availability() as later:
+        assert later(machine)
+    assert not lookup._active_checks
 
 
-async def test_repeat_partial_search_keeps_the_combined_snapshot():
-    from unittest.mock import AsyncMock
-
-    from bcrsmap.storage import Store
-    from bcrsmap.website import WebsiteMachines, area_key
-
-    maps = AsyncMock()
-    maps.nearby_postal.side_effect = ["123456", "654321"] * 2
-    maps.search.return_value = [PLACES[0]]
-    store = Store()
-    machine = {
-        "name": "First area",
-        "address": "Address 123456",
-        "status": "In Operation",
-        "hours": "24 Hrs",
-        "checked_at": now_ms(),
-    }
-    lookup = WebsiteMachines(store, maps)
-
-    async def partial(queries):
-        store.set(area_key(queries[0]), [machine], now_ms() + 120000)
-        return [machine]
-
-    lookup._collect = AsyncMock(side_effect=partial)
-    for _ in range(2):
-        result = await lookup.get(PLACES[:2])
-        assert result[0].name == "First area"
-    lookup._collect.assert_awaited_once_with(["123456", "654321"])
-    store.close()
-
-
-async def test_nearest_bypasses_both_journey_caches_and_fails_closed():
+async def test_nearest_checks_again_after_a_journey_and_fails_closed():
     from unittest.mock import AsyncMock
 
     from bcrsmap.models import ProviderError
     from bcrsmap.storage import Store
-    from bcrsmap.website import WebsiteMachines, area_key
+    from bcrsmap.website import WebsiteMachines
 
     maps = AsyncMock()
     maps.nearby_postal.return_value = "123456"
@@ -336,19 +302,20 @@ async def test_nearest_bypasses_both_journey_caches_and_fails_closed():
         "checked_at": now_ms(),
         "status": "In Operation",
     }
-    store.set(area_key("123456"), [card], now_ms() + 120000)
     lookup = WebsiteMachines(store, maps)
     lookup._collect = AsyncMock(
         side_effect=[
+            [card],
             [{**card, "status": "Bin Full"}],
             ProviderError("unavailable", "Finder unavailable"),
         ]
     )
     assert len(await lookup.get(PLACES[:1])) == 1
-    assert await lookup.get(PLACES[:1], fresh=True) == []
+    assert await lookup.get(PLACES[:1], nearest=True) == []
     with pytest.raises(ProviderError, match="Finder unavailable"):
-        await lookup.get(PLACES[:1], fresh=True)
-    assert lookup._collect.await_count == 2
+        await lookup.get(PLACES[:1], nearest=True)
+    assert lookup._collect.await_count == 3
+    assert not store.connection.execute("SELECT key FROM cache").fetchall()
     store.close()
 
 
@@ -357,7 +324,7 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
     from unittest.mock import AsyncMock, Mock
 
     from bcrsmap.storage import Store
-    from bcrsmap.website import WebsiteMachines, label_key
+    from bcrsmap.website import WebsiteMachines, machine_id
 
     def reply(data, *, ok=True):
         return SimpleNamespace(
@@ -459,27 +426,26 @@ async def test_provisional_badges_require_the_matching_bin_check_and_settled_lis
 
     store = Store()
     try:
-        result = await WebsiteMachines(store, None)._read_area(page, "123456")
-        assert [r["name"] for r in result] == ["Usable bin"]
-        assert [store.get(label_key(c))["status"] for c in initial] == [
-            "Bin Full",
-            "In Operation",
-            "Unknown",
-            "Unknown",
-            "Unknown",
-            "Unknown",
-            "Unknown",
-        ]
+        collector = WebsiteMachines(store, None)
+        with collector.watch_availability() as allows:
+            result = await collector._read_area(page, "123456")
+            assert [r["name"] for r in result] == ["Usable bin"]
+            for card in initial:
+                candidate = SimpleNamespace(
+                    id=machine_id(card), capacity=SimpleNamespace(website_checked_at=0)
+                )
+                assert allows(candidate) == (card["name"] == "Usable bin")
+        assert not store.connection.execute("SELECT key FROM cache").fetchall()
     finally:
         store.close()
 
 
-async def test_missing_transfer_postal_and_later_timeout_preserve_verified_area():
+async def test_missing_postal_still_checks_remaining_areas():
     from unittest.mock import AsyncMock
 
     from bcrsmap.models import ProviderError
     from bcrsmap.storage import Store
-    from bcrsmap.website import WebsiteMachines, area_key
+    from bcrsmap.website import WebsiteMachines
 
     maps = AsyncMock()
     maps.nearby_postal.side_effect = ["123456", ProviderError("no_route", "No postal"), "654321"]
@@ -497,8 +463,7 @@ async def test_missing_transfer_postal_and_later_timeout_preserve_verified_area(
 
     async def incomplete(queries):
         assert queries == ["123456", "654321"]
-        store.set(area_key(queries[0]), [card], card["checked_at"] + 120000)
-        raise TimeoutError()
+        return [card]
 
     collector._collect = incomplete
     try:
@@ -546,7 +511,7 @@ async def test_nearby_destination_with_different_postal_survives_origin_lookup_f
 
     from bcrsmap.models import ProviderError
     from bcrsmap.storage import Store
-    from bcrsmap.website import WebsiteMachines, area_key
+    from bcrsmap.website import WebsiteMachines
 
     origin = PLACES[0]
     destination = origin.model_copy(update={"lng": origin.lng + 0.001})
@@ -566,19 +531,19 @@ async def test_nearby_destination_with_different_postal_survives_origin_lookup_f
         lat=destination.lat,
         lng=destination.lng,
     )
-    store.set(area_key("123456"), [card], now_ms() + 120000)
+    lookup._collect = AsyncMock(return_value=[card])
     try:
         assert [m.name for m in await lookup.get([origin, destination])] == [card["name"]]
     finally:
         store.close()
 
 
-async def test_new_endpoint_observation_is_used_after_cached_journey_failure():
+async def test_journey_recovers_after_previous_finder_failure():
     from unittest.mock import AsyncMock
 
     from bcrsmap.models import ProviderError
     from bcrsmap.storage import Store
-    from bcrsmap.website import WebsiteMachines, area_key
+    from bcrsmap.website import WebsiteMachines
 
     store = Store()
     maps = AsyncMock()
@@ -597,9 +562,10 @@ async def test_new_endpoint_observation_is_used_after_cached_journey_failure():
             lat=1.3,
             lng=103.8,
         )
-        store.set(area_key("654321"), [card], now_ms() + 120000)
+        lookup._collect.side_effect = None
+        lookup._collect.return_value = [card]
         assert [m.name for m in await lookup.get(PLACES[:2])] == [card["name"]]
-        assert lookup._collect.await_count == 1
+        assert lookup._collect.await_count == 2
     finally:
         store.close()
 
@@ -646,3 +612,36 @@ def test_weekday_only_schedule_has_no_weekend_access():
     friday = datetime(2026, 12, 4, 12, tzinfo=timezone(timedelta(hours=8)))
     assert open_throughout(machine, int(friday.timestamp() * 1000), 2)
     assert not open_throughout(machine, int((friday + timedelta(days=1)).timestamp() * 1000), 2)
+
+
+def test_upgrade_discards_all_finder_entries_and_keeps_request_controls(tmp_path):
+    from bcrsmap.storage import Store
+
+    db = tmp_path / "planner.sqlite"
+    store = Store(str(db))
+    with store.connection:
+        store.connection.execute("DELETE FROM schema_migrations WHERE name LIKE '003_%'")
+    now = now_ms()
+    for key in (
+        "finder-area:old",
+        "finder-area-v3:area",
+        "finder-label:machine",
+        "website-cards:old",
+        "website-cards-v3:combo",
+        "failure:website-cards-v3:combo",
+    ):
+        store.set(key, "former finder data", now + 120000)
+    store.claim("website-cards:old", "old", now + 30000, now)
+    store.set("website-denied:hash", True, now + 30000)
+    store.set("live:machines:feed", [], now + 30000)
+    store.cooldown("bcrs", now + 30000)
+    store.close()
+    for _ in range(2):
+        store = Store(str(db))
+        assert {r[0] for r in store.connection.execute("SELECT key FROM cache")} == {
+            "website-denied:hash",
+            "live:machines:feed",
+        }
+        assert not store.connection.execute("SELECT key FROM leases").fetchall()
+        assert store.state("bcrs")["cooldown"] == now + 30000
+        store.close()

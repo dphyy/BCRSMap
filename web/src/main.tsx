@@ -357,11 +357,10 @@ function App() {
     setDetail(false);
     setMachineDetail(null);
     const payload = { ...currentInput.current!, ...overrides };
-    if (payload.nearest) {
-      setSelected(null);
-      setMachines([]);
-      setPlan(null);
-    }
+    setSelected(null);
+    setMachineDetail(null);
+    setMachines([]);
+    setPlan(null);
     const recentReports = Object.entries(unavailable.current)
       .filter(([, until]) => until > Date.now())
       .sort((a, b) => b[1] - a[1])
@@ -379,12 +378,15 @@ function App() {
     }
     try {
       const result = await searchPlan(payload, controller.signal, (option) => {
-        if (
-          sequence !== version.current ||
-          !option.machine ||
-          !isFresh(option.machine, Date.now())
-        )
+        if (sequence !== version.current) return;
+        if (!option) {
+          setPreview(null);
+          setSelected(null);
+          setMachineDetail(null);
+          setMachines([]);
           return;
+        }
+        if (!option.machine || !isFresh(option.machine, Date.now())) return;
         setClock(Date.now());
         setEditing(false);
         setPreview(option);
@@ -1342,8 +1344,8 @@ function App() {
                 <p>
                   BCRSMap reads the official finder’s labels. In Operation means
                   accepting containers; Filling Fast and Bin Full are excluded.
-                  The latest website label is used as the current status, with
-                  its check time shown. Cached labels expire after two minutes.
+                  Each search checks the finder again. Results show the check
+                  time and need refreshing after two minutes.
                 </p>
               </section>
             </div>

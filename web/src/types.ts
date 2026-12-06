@@ -123,7 +123,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export async function searchPlan(
   input: Input,
   signal: AbortSignal,
-  onPreview: (option: Option) => void,
+  onPreview: (option: Option | null) => void,
 ): Promise<Plan> {
   const response = await fetch("/api/plan", {
     method: "POST",
@@ -155,7 +155,8 @@ export async function searchPlan(
         buffer = buffer.slice(newline + 1);
         if (event.error) throw new Error(event.error);
         if (event.plan) return event.plan;
-        if (event.preview) onPreview(event.preview);
+        if (event.previewWithdrawn) onPreview(null);
+        else if (event.preview) onPreview(event.preview);
       }
     }
   } finally {

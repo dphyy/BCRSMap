@@ -147,3 +147,36 @@ def test_late_start_for_access_walk_is_allowed_only_if_the_bus_is_catchable():
     ]
     with pytest.raises(ProviderError, match="No route"):
         parse_route(raw, PLACES[0], PLACES[1], "bus", 10001)
+
+
+async def test_shared_route_cache_omits_finder_names_from_transit_instructions():
+    from unittest.mock import AsyncMock
+
+    from bcrsmap.providers import OneMap
+    from bcrsmap.website import machine_from_card
+
+    start = PLACES[0]
+    at = now_ms()
+    card = dict(
+        name="Finder-only entrance", address="Fixture address", checked_at=at, status="In Operation"
+    )
+    machine = machine_from_card(card, PLACES[1])
+    raw_leg = {
+        "from": {"lat": start.lat, "lon": start.lng},
+        "to": {"lat": machine.lat, "lon": machine.lng},
+        "mode": "BUS",
+        "startTime": at + 60000,
+        "endTime": at + 180000,
+        "distance": 1000,
+    }
+    network = AsyncMock()
+    network.json.return_value = {
+        "plan": {"itineraries": [{"endTime": raw_leg["endTime"], "legs": [raw_leg]}]}
+    }
+    provider = OneMap(Settings(token="fixture"), network)
+    for _ in range(2):
+        result = await provider.route(start, machine, "bus", at, at + 60000)
+        assert machine.name in result.legs[-1].instruction
+    assert machine.name not in repr(provider._reads)
+    assert not any(key[0] == "schedule" for key in provider._reads)
+    network.json.assert_awaited_once()

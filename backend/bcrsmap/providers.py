@@ -203,7 +203,12 @@ class OneMap:
     async def route(
         self, origin: Point, destination: Point, mode: Mode, departure: int, deadline: int
     ) -> Journey:
-        if mode != "walk":
+        # Parsed schedules may include endpoint names and enriched Machine objects.
+        # Raw OneMap geometry and timetables remain reusable across searches.
+        cache_schedule = mode != "walk" and not any(
+            isinstance(p, Machine) and p.capacity.basis == "website" for p in (origin, destination)
+        )
+        if cache_schedule:
             hit = self._reads.get(
                 ("schedule", origin.lat, origin.lng, destination.lat, destination.lng, mode)
             )
@@ -225,8 +230,7 @@ class OneMap:
         }
         key = (
             "route",
-            params["start"],
-            params["end"],
+            hashlib.sha256(f"{params['start']}|{params['end']}".encode()).digest(),
             mode,
             None if mode == "walk" else (params["date"], params["time"]),
         )
@@ -242,14 +246,16 @@ class OneMap:
             ),
         )
         journey = parse_route(raw, origin, destination, mode, departure)
-        if mode != "walk":
+        if cache_schedule:
             self.remember_route(origin, destination, mode, journey)
         return journey
 
     async def search(self, query: str) -> list[Point]:
         query = query.strip()
         return await self._cached_read(
-            ("search", query.casefold()), 300000, lambda: self._search(query)
+            ("search", hashlib.sha256(query.casefold().encode()).digest()),
+            300000,
+            lambda: self._search(query),
         )
 
     async def _search(self, query: str) -> list[Point]:

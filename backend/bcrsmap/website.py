@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 from collections import Counter
+from contextlib import contextmanager
 from urllib.parse import urlparse
 
 from playwright.async_api import Error as BrowserError
@@ -14,7 +15,7 @@ from playwright.async_api import async_playwright
 
 from .config import ROOT
 from .models import Hours, Machine, Observation, Point, ProviderError, WeeklyHours, distance, now_ms
-from .network import cached, check_provider_limit, provider_limits, retry_delay
+from .network import check_provider_limit, provider_limits, retry_delay
 from .providers import OneMap
 from .storage import Store
 
@@ -97,8 +98,7 @@ def machine_from_card(card: dict, point: Point, *, address_estimate=True) -> Mac
     checked = card["checked_at"]
     common = {"basis": "website", "website_checked_at": checked, "fetched_at": checked}
     return Machine(
-        id="website-"
-        + hashlib.sha256((card["name"] + "\n" + card["address"]).encode()).hexdigest()[:20],
+        id=machine_id(card),
         name=card["name"],
         lat=point.lat,
         lng=point.lng,
@@ -113,15 +113,9 @@ def machine_from_card(card: dict, point: Point, *, address_estimate=True) -> Mac
     )
 
 
-def area_key(postal: str) -> str:
-    return "finder-area-v3:" + hashlib.sha256(postal.encode()).hexdigest()
-
-
-def label_key(card):
-    return (
-        "finder-label:"
-        + hashlib.sha256((card["name"] + "\n" + card["address"]).encode()).hexdigest()
-    )
+def machine_id(card):
+    identity = card["name"] + "\n" + card["address"]
+    return "website-" + hashlib.sha256(identity.encode()).hexdigest()[:20]
 
 
 CARD_LIST = r"""elements => elements.slice(0, 10).map(el => ({
@@ -186,6 +180,33 @@ class WebsiteMachines:
     def __init__(self, store: Store, maps: OneMap):
         self.store, self.maps = store, maps
         self.pending = {}
+        self._active_checks = set()
+
+    @contextmanager
+    def watch_availability(self, on_withdraw=None):
+        """Deliver invalidations only to plans still being calculated in this worker."""
+        withdrawn = {}
+
+        def allows(machine):
+            when = withdrawn.get(machine.id)
+            return when is None or when < (machine.capacity.website_checked_at or 0)
+
+        def withdraw(identifier, checked):
+            withdrawn[identifier] = max(checked, withdrawn.get(identifier, 0))
+            if on_withdraw:
+                on_withdraw(identifier, checked)
+
+        self._active_checks.add(withdraw)
+        try:
+            yield allows
+        finally:
+            self._active_checks.remove(withdraw)
+            withdrawn.clear()
+
+    def _withdraw(self, card, checked):
+        identifier = machine_id(card)
+        for withdraw in self._active_checks:
+            withdraw(identifier, checked)
 
     def _release(self, request):
         entry = self.pending.pop(request, None)
@@ -344,11 +365,8 @@ class WebsiteMachines:
                 ):
                     # A missing check or a full compartment contradicts a positive badge.
                     card["status"] = "Unknown"
-                self.store.set(
-                    label_key(card),
-                    {"status": card["status"], "checked_at": checked},
-                    checked + 120000,
-                )
+                if website_state(card["status"]) != "available":
+                    self._withdraw(card, checked)
                 if valid and website_state(card["status"]) == "available":
                     cards.append(
                         {
@@ -398,6 +416,7 @@ class WebsiteMachines:
         # Chromium to exit and the planner to use already verified areas.
         loop = asyncio.get_running_loop()
         stop_at = loop.time() + (44 if len(queries) == 1 else 54)
+        cards = []
         stage = "browser startup"
         try:
             async with async_playwright() as playwright:
@@ -407,7 +426,6 @@ class WebsiteMachines:
                     context.on("response", self._response)
                     context.on("requestfailed", self._release)
                     await context.route("**/*", self._guard)
-                    cards = []
                     completed_areas = 0
                     last_error = None
                     try:
@@ -420,19 +438,13 @@ class WebsiteMachines:
                                 stage = "waiting for confirmed machine labels"
                                 page = await context.new_page()
                                 try:
-                                    completed = await self._read_area(page, query)
+                                    cards.extend(await self._read_area(page, query))
+                                    completed_areas += 1
                                 except (BrowserError, ProviderError) as exc:
                                     last_error = exc
                                     continue
                                 finally:
                                     await page.close()
-                                cards.extend(completed)
-                                completed_areas += 1
-                                expires = (
-                                    min((c["checked_at"] for c in completed), default=now_ms())
-                                    + 120000
-                                )
-                                self.store.set(area_key(query), completed, expires)
                     except (TimeoutError, BrowserError, ProviderError) as exc:
                         last_error = exc
                     if last_error and not completed_areas:
@@ -446,9 +458,9 @@ class WebsiteMachines:
                     return cards
                 finally:
                     await browser.close()
-                    for pending in list(self.pending):
-                        self._release(pending)
         except BrowserError as exc:
+            if cards:
+                return cards
             reason = "certificate validation" if "ERR_CERT" in str(exc) else type(exc).__name__
             logger.warning("Website collection failed at %s (%s)", stage, reason)
             raise ProviderError(
@@ -456,28 +468,21 @@ class WebsiteMachines:
                 "The official finder could not be read right now. Machine availability was not refreshed.",
             ) from exc
         finally:
+            for pending in list(self.pending):
+                self._release(pending)
             self.store.unclaim("website-browser", owner)
 
-    def label_allows(self, machine: Machine) -> bool:
-        # Another finder lookup can see a full bin while walking directions load.
-        latest = self.store.get(label_key({"name": machine.name, "address": machine.address}))
-        return (
-            not latest
-            or latest["checked_at"] < machine.capacity.website_checked_at
-            or website_state(latest["status"]) == "available"
-        )
-
-    async def get(self, points: list[Point], *, fresh=False) -> list[Machine]:
+    async def get(self, points: list[Point], *, nearest=False) -> list[Machine]:
         try:
             async with asyncio.timeout(55 if len(points) == 1 else 67):
-                return await self._get(points, fresh=fresh)
+                return await self._get(points, nearest=nearest)
         except TimeoutError as exc:
             raise ProviderError(
                 "deadline",
                 "The machine status check timed out. Please try again.",
             ) from exc
 
-    async def _get(self, points: list[Point], *, fresh=False) -> list[Machine]:
+    async def _get(self, points: list[Point], *, nearest=False) -> list[Machine]:
         # Distinct nearby endpoints can belong to different finder lists. Resolve
         # both postals, then share identical searches and nearby transfer points.
         search_points = []
@@ -505,74 +510,14 @@ class WebsiteMachines:
                 "no_route", "No nearby postal address was found for the machine search."
             )
 
-        async def load_areas():
-            cards = []
-            missing = []
-            for query in queries:
-                area = self.store.get(area_key(query))
-                if area is None:
-                    missing.append(query)
-                else:
-                    cards.extend(area)
-            if missing:
-                try:
-                    cards.extend(await self._collect(missing))
-                except (ProviderError, TimeoutError):
-                    # An area is saved only after its bin checks finish. Recover
-                    # those results if a subsequent area or browser shutdown fails.
-                    finished = [self.store.get(area_key(q)) for q in missing]
-                    if not cards and not any(finished) and any(area is None for area in finished):
-                        raise
-                    cards.extend(card for area in finished if area for card in area)
-            return cards
-
-        # Key the combined snapshot by the requested areas even if only one of
-        # them completed. Repeating that search should not trigger a new browser.
-        key = "website-cards-v3:" + hashlib.sha256("\n".join(sorted(queries)).encode()).hexdigest()
-        if fresh:
-            # An explicit nearest search must observe the finder again, even if
-            # a previous journey already cached this postal area's candidates.
-            cards = await self._collect(queries)
-        else:
-            # A nearest search may have refreshed one area since a combined
-            # result (or its failure) was cached. Read those observations first.
-            current = [self.store.get(area_key(q)) for q in queries]
-            known_cards = [card for area in current if area for card in area]
-            if all(area is not None for area in current):
-                cards = known_cards
-            else:
-                try:
-                    cards = await cached(
-                        self.store,
-                        key,
-                        120000,
-                        load_areas,
-                        now_ms() + 67000,
-                        valid_until=lambda rows: (
-                            min((r["checked_at"] for r in rows), default=now_ms()) + 120000
-                            if all(self.store.get(area_key(q)) is not None for q in queries)
-                            else now_ms() + 10000
-                        ),
-                    )
-                except (ProviderError, TimeoutError):
-                    if not known_cards:
-                        raise
-                    cards = []
-                cards = [*cards, *known_cards]
+        cards = await self._collect(queries)
         location_errors = []
         result = {}
         semaphore = asyncio.Semaphore(2)
 
         async def locate(card):
-            latest = self.store.get(label_key(card))
-            if (
-                latest
-                and latest["checked_at"] >= card["checked_at"]
-                and website_state(latest["status"]) != "available"
-            ):
-                return
             if website_state(card["status"]) != "available" or (
-                not fresh and website_hours(card.get("hours", "")) == "unknown"
+                not nearest and website_hours(card.get("hours", "")) == "unknown"
             ):
                 return
             # Two machines at the same block can have different entrances and statuses.

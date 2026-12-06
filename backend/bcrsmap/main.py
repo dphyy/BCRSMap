@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 import ssl
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 import httpx
 import truststore
@@ -136,7 +136,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         machines = [] if settings.machine_source == "website" else await app.state.machines.get()
         return [m.model_dump(by_alias=True) for m in machines]
 
-    async def plan_response(request, task, preview):
+    async def plan_response(request, task, preview, withdrawn):
         if "application/x-ndjson" not in request.headers.get("accept", ""):
             return (await asyncio.shield(task)).model_dump(by_alias=True)
 
@@ -148,8 +148,11 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             )
 
         async def events():
-            if preview.done() and not task.done():
+            if preview.done() and not withdrawn.done() and not task.done():
                 yield '{"preview":' + preview.result().model_dump_json(by_alias=True) + "}\n"
+                await asyncio.wait((task, withdrawn), return_when=asyncio.FIRST_COMPLETED)
+                if withdrawn.done() and not task.done():
+                    yield '{"previewWithdrawn":true}\n'
             try:
                 result = await asyncio.shield(task)
             except ProviderError as exc:
@@ -187,6 +190,17 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
 
         preview = asyncio.get_running_loop().create_future()
 
+        withdrawn = asyncio.get_running_loop().create_future()
+
+        def withdraw_preview(identifier, checked):
+            if preview.done() and not withdrawn.done():
+                machine = preview.result().machine
+                if (
+                    machine.id == identifier
+                    and (machine.capacity.website_checked_at or 0) <= checked
+                ):
+                    withdrawn.set_result(True)
+
         def first_option(candidate):
             if not preview.done():
                 preview.set_result(candidate)
@@ -195,26 +209,34 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             router = app.state.maps.route
 
             async def directory():
-                if settings.machine_source == "website":
-                    return await app.state.website.get([payload.origin, payload.destination])
                 return await app.state.machines.get(fresh=payload.nearest)
 
             try:
                 async with asyncio.timeout(timeout):
 
                     async def website_nearby(points):
-                        return await app.state.website.get(points, fresh=payload.nearest)
+                        machines = await app.state.website.get(points, nearest=payload.nearest)
+                        return [machine for machine in machines if label_allows(machine)]
 
                     nearby = website_nearby if settings.machine_source == "website" else None
-                    result = await plan(
-                        payload,
-                        router,
-                        directory,
-                        nearby=nearby,
-                        label_allows=app.state.website.label_allows if nearby else None,
-                        on_option=first_option,
+                    uses_finder = nearby is not None and (payload.returns or payload.nearest)
+                    watch = (
+                        app.state.website.watch_availability(withdraw_preview)
+                        if uses_finder
+                        else nullcontext()
                     )
-                    if payload.source == "live" and not payload.nearest and payload.mode != "walk":
+                    with watch as label_allows:
+                        result = await plan(
+                            payload,
+                            router,
+                            directory,
+                            nearby=nearby,
+                            label_allows=label_allows,
+                            on_option=first_option,
+                        )
+                    # A baseline assembled from finder detours can carry machine details
+                    # in walk instructions even after removing its return leg.
+                    if not uses_finder and not payload.nearest and payload.mode != "walk":
                         app.state.maps.remember_route(
                             payload.origin,
                             payload.destination,
@@ -232,9 +254,9 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                 app.state.inflight.pop(key, None)
 
         task = asyncio.create_task(run())
-        app.state.inflight[key] = (task, preview)
+        app.state.inflight[key] = (task, preview, withdrawn)
         # The task is bounded even if the browser disconnects. Duplicate requests share it.
-        return await plan_response(request, task, preview)
+        return await plan_response(request, task, preview, withdrawn)
 
     frontend = ROOT / "web/dist"
     if frontend.is_dir():

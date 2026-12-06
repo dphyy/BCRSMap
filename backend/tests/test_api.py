@@ -140,3 +140,83 @@ def test_stream_sends_a_verified_walk_before_the_final_ranked_plan(tmp_path):
         preview, final = [json.loads(line) for line in response.text.splitlines()]
         assert preview["preview"]["id"] == candidates[0].id
         assert {o["id"] for o in final["plan"]["options"]} == {m.id for m in candidates}
+
+
+async def test_overlapping_search_withdraws_the_preview_and_repeat_reads_finder():
+    import asyncio
+    import json
+
+    from bcrsmap import demo
+    from bcrsmap.models import now_ms
+
+    app = create_app(Settings(machine_source="website", db_path=":memory:"))
+    preview_sent, withdrawn_sent = asyncio.Event(), asyncio.Event()
+    calls = 0
+    card = dict(
+        name="Fixture bin",
+        address="Fixture 123456",
+        status="In Operation",
+        hours="24 Hrs",
+        lat=PLACES[0].lat,
+        lng=PLACES[0].lng,
+    )
+
+    async def collect(queries):
+        nonlocal calls
+        calls += 1
+        checked = now_ms()
+        if calls == 2:
+            app.state.website._withdraw(card, checked)
+            return []
+        return [
+            dict(card, checked_at=checked),
+            dict(card, name="Other entrance", checked_at=checked, lng=card["lng"] + 0.001),
+        ]
+
+    async def walk(origin, destination, mode, departure, deadline):
+        if destination.name == "Other entrance" and calls == 1:
+            await asyncio.wait_for(withdrawn_sent.wait(), timeout=5)
+        route = await demo.route(origin, destination, mode, departure, deadline)
+        return route.model_copy(update={"source": "live"})
+
+    async def postal(point):
+        return "123456"
+
+    async def observed(scope, receive, send):
+        async def record(event):
+            body = event.get("body", b"")
+            if body.startswith(b'{"preview":'):
+                preview_sent.set()
+            elif body.startswith(b'{"previewWithdrawn":'):
+                withdrawn_sent.set()
+            await send(event)
+
+        await app(scope, receive, record)
+
+    async with app.router.lifespan_context(app):
+        app.state.maps.route = walk
+        app.state.maps.nearby_postal = postal
+        app.state.website._collect = collect
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=observed), base_url="http://planner.test"
+        ) as client:
+            body = payload(nearest=True)
+            headers = {"Accept": "application/x-ndjson"}
+            pending = asyncio.create_task(client.post("/api/plan", json=body, headers=headers))
+            await asyncio.wait_for(preview_sent.wait(), timeout=5)
+            duplicate = asyncio.create_task(client.post("/api/plan", json=body, headers=headers))
+            await asyncio.sleep(0.51)
+            other = await client.post("/api/plan", json={**body, "origin": PLACES[2].model_dump()})
+            assert other.json()["code"] == "no_route"
+            for result in await asyncio.gather(pending, duplicate):
+                preview, withdrawn, final = map(json.loads, result.text.splitlines())
+                assert preview["preview"]["machine"]["name"] == card["name"]
+                assert withdrawn == {"previewWithdrawn": True}
+                assert [o["machine"]["name"] for o in final["plan"]["options"]] == [
+                    "Other entrance"
+                ]
+            assert calls == 2 and not app.state.website._active_checks
+            await asyncio.sleep(0.51)
+            repeat = await client.post("/api/plan", json=body)
+            assert calls == 3 and repeat.json()["options"][0]["machine"]["name"] == card["name"]
+            assert not app.state.store.connection.execute("SELECT key FROM cache").fetchall()

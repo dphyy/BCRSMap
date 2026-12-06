@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from bcrsmap import demo
 from bcrsmap.config import Settings
 from bcrsmap.main import create_app
-from bcrsmap.models import Hours, PlanRequest, Point, now_ms
+from bcrsmap.models import PlanRequest, Point, now_ms
 from bcrsmap.providers import OneMap
 from fastapi.testclient import TestClient
 
@@ -80,13 +80,13 @@ def measure(case, nearest, results):
         machine = demo.machines()[index * 2]
         for i in range(4):
             sites.append(
-                machine.model_copy(
-                    update={
-                        "id": f"{index}-{i}",
-                        "source": "live",
-                        "lat": machine.lat + i * 0.0001,
-                        "hours": Hours(open=0, close=0) if i == 1 else "always",
-                    }
+                dict(
+                    name=f"Fixture {index}-{i}",
+                    address=f"Fixture address {index:06}",
+                    lat=machine.lat + i * 0.0001,
+                    lng=machine.lng,
+                    hours="00:00 - 00:00" if i == 1 else "24 Hrs",
+                    status="In Operation",
                 )
             )
     app = create_app(
@@ -109,16 +109,19 @@ def measure(case, nearest, results):
 
     calls = 0
 
-    async def nearby(points, *, fresh):
+    async def postal(point):
+        return f"{point.lat:.5f},{point.lng:.5f}"
+
+    async def collect(queries):
         nonlocal calls
-        if fresh or calls == 0:
-            calls += 1
-            await asyncio.sleep(0.01)
-        return sites
+        calls += 1
+        await asyncio.sleep(0.01)
+        return [dict(card, checked_at=now_ms()) for card in sites]
 
     with TestClient(timed_app) as client:
         app.state.maps = maps
-        app.state.website.get = nearby
+        app.state.website.maps.nearby_postal = postal
+        app.state.website._collect = collect
         for attempt in ("first", "repeat"):
             if attempt == "repeat":
                 time.sleep(0.51)  # Respect the normal submission limiter.
@@ -132,6 +135,7 @@ def measure(case, nearest, results):
             response.raise_for_status()
             final = json.loads(response.text.splitlines()[-1])
             assert final.get("plan", final)["options"] and first_body is not None
+            assert calls - finder_before == 1
             key = ("nearest" if nearest else "journey", attempt)
             results[key].append(
                 (first_body - start, elapsed, network.calls - before, calls - finder_before)
