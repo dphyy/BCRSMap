@@ -2,6 +2,23 @@
 
 Local and hosted checks on 5 December 2026, Singapore time. Live results are snapshots. Physical access and machine capacity on arrival still require an on-site check.
 
+## Finder cache removal
+
+On 6 December 2026, 115 backend tests passed. The upgrade test opened an older populated SQLite database twice and verified that finder records were gone while feed entries, request controls and cooldowns survived. An API test ran overlapping searches for two machines at one postal address. A new full-bin observation withdrew the visible preview for both subscribers to the first search, preserved the other machine and expired when the search ended. A subsequent independent lookup could recommend the first machine again after a fresh operating observation. Other tests covered returns at either endpoint, MRT–bus transfers, partial finder timeouts and OneMap schedule content.
+
+Chromium exercised the production frontend at 390 × 844 and 1280 × 800 using the real planning API with synthetic finder and route providers. Both layouts completed three return journeys (Tampines Mall → Bishan, Bishan → Raffles Hall and Raffles Hall → Tampines Mall) and a nearest-machine search at each origin. The result cards opened, the full machine at the same address stayed out of recommendations and the page fit the viewport.
+
+The table compares the local fixture benchmark immediately before and after cache removal. Each row represents 20 searches. Timings are median / p95 milliseconds and calls are totals for the cohort. The finder stub imposes a 10 ms delay per collection. The updated benchmark exercises the website adapter through that collection boundary. Each collection may make several browser requests in production.
+
+| Search | First visible response, before → after | Completion, before → after | OneMap calls, before → after | Finder lookups, before → after |
+| --- | --- | --- | --- | --- |
+| First return journey | 51.8/54.1 → 52.4/54.0 | 127.6/133.5 → 127.2/131.9 | 315 → 315 | 20 → 20 |
+| Repeat return journey | 10.4/11.3 → 24.1/26.0 | 11.6/12.5 → 25.3/26.9 | 0 → 0 | 0 → 20 |
+| First nearest search | 26.9/28.0 → 25.8/27.6 | 38.8/40.5 → 38.1/39.9 | 80 → 80 | 20 → 20 |
+| Repeat nearest search | 19.1/19.9 → 19.1/19.7 | 20.2/21.2 → 20.3/21.3 | 0 → 0 | 20 → 20 |
+
+The production cost of a repeat journey now includes another finder visit. Regional results above describe fixture behavior. Earlier live finder observations and timings below are historical.
+
 ## Provider terms changes on 6 December 2026
 
 All 112 backend tests passed, including ordinary routing, endpoint and transfer returns, nearest-machine ordering and exclusion of full machines. A separate database upgrade and restart check confirmed that old finder cards are dropped while current status checks and feed entries survive. The frontend passed lint, formatting, TypeScript and the production build. A headless browser rendered the built app at 390 × 844 and 1280 × 800 and verified that the OneMap logo element, linked SLA credit and Open Data Licence notice fit on screen. These checks used fixtures and local assets. They did not collect fresh Return Right data.

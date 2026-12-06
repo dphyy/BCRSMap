@@ -20,11 +20,11 @@ Open **Nearest machine**, choose a starting point and select **Find nearest mach
 
 The planner uses the latest label it reads on the official Return Right finder. **In Operation** means the machine is accepting containers. **Filling Fast**, **Bin Full**, offline and unrecognised statuses are excluded from recommendations. The app checks published opening hours against your estimated arrival and flags machines whose hours are unknown. Each result shows when the website was checked. The label can change before you arrive.
 
-Nearest-machine searches check the finder again each time. Journeys can reuse a recent check and keep verified stops if another area times out. If no stop can be verified, the journey view can still show the ordinary route. In hosted checks across several parts of Singapore, successful nearby searches took about 38–42 seconds. [Regional checks and finder comparisons](docs/VALIDATION.md#regional-acceptance-checks-on-render)
+Each new nearest-machine or return-journey search checks the finder again. Within one search, verified stops from a completed area remain usable if a later area times out. Repeating a return journey can therefore take as long as a fresh finder visit. If no stop can be verified, the journey view can still show the ordinary route. In hosted checks across several parts of Singapore, successful nearby searches took about 38–42 seconds. [Regional checks and finder comparisons](docs/VALIDATION.md#regional-acceptance-checks-on-render)
 
 ## How it’s built
 
-A Python FastAPI backend uses OneMap for address search and routing, reads the public Return Right finder with Chromium, and stores machine observations and shared request counters in SQLite. A React and TypeScript frontend uses Leaflet to display walking paths, MRT lines, bus services and machine pins on desktop and mobile. [Architecture](docs/ARCHITECTURE.md) · [Provider setup](docs/INTEGRATIONS.md)
+A Python FastAPI backend uses OneMap for address search and routing, reads the public Return Right finder with Chromium, and uses SQLite to coordinate request limits. Finder results live only in the active search on the server. A React and TypeScript frontend uses Leaflet to display walking paths, MRT lines, bus services and machine pins on desktop and mobile. [Architecture](docs/ARCHITECTURE.md) · [Provider setup](docs/INTEGRATIONS.md)
 
 ## Run locally
 
@@ -59,11 +59,18 @@ Or use `make check`. GitHub Actions runs the same checks. Tests use synthetic fi
 
 ## Personal-use boundaries
 
-The Render configuration uses the Return Right website. BCRS restricts caching and external links and sets conditions on reuse. An owner login limits the audience. Written clearance for hosted collection, caching and display is still unconfirmed. Ordinary routing works independently. Both recycling features also support an operator-approved feed. Read the [provider terms review](docs/INTEGRATIONS.md#provider-terms-review--6-december-2026) before enabling machine lookups on a host.
+The Render configuration uses the Return Right website. BCRS restricts caching and external links and sets conditions on reuse. An owner login limits the audience. Written clearance for hosted collection and display is still unconfirmed. Ordinary routing works independently. Both recycling features also support an operator-approved feed. Read the [provider terms review](docs/INTEGRATIONS.md#provider-terms-review--6-december-2026) before enabling machine lookups on a host.
 
 The local server binds to `127.0.0.1`. For access from a phone away from home, use the Render deployment below. API credentials remain in Python, journey history is not persisted, and transport preferences and explicitly saved familiar routes stay in the browser.
 
-Website cards expire two minutes after their earliest check, not two minutes after a slow collection finishes. Telemetry feeds additionally require fresh original source timestamps. A bounded memory cache reuses walking routes and address lookups for five minutes and catchable transit schedules for up to 30 seconds. Journey searches reuse finder areas within their original two-minute lifetime. Each nearest-machine search reads the current status again. If you find a machine unavailable in person, you can skip it on this device for 30 minutes. Defaults are 2 requests/second and 300/day for OneMap, 1 request/second and 500/day for machine API requests, including those made by the website browser. These are application budgets, not statements of provider allowance. See [architecture](docs/ARCHITECTURE.md).
+The server discards finder data after each search. The result on screen shows its original check time and needs refreshing after two minutes. A newer full-bin observation withdraws that machine from overlapping searches, including an already visible preview. OneMap address and walking responses can be reused for five minutes, and catchable transit schedules for up to 30 seconds. The optional telemetry feed requires fresh original source timestamps. If you find a machine unavailable in person, you can skip it on this device for 30 minutes. Defaults are 2 requests/second and 300/day for OneMap, 1 request/second and 500/day for machine API requests, including those made by the website browser. These are application budgets, not statements of provider allowance. See [architecture](docs/ARCHITECTURE.md).
+
+## Suggested improvements
+
+1. **Connect an operator-approved machine API.** Return Right publishes a consumer finder. A review on 6 December 2026 found no public developer documentation for live third-party machine status. If BCRS supplies authorised locations, hours and timestamped availability, connect them through the existing feed adapter. This would eliminate Chromium startup and waiting for the finder to render. Measure end-to-end latency and requests per machine before claiming a speed improvement. [Feed requirements and provider review](docs/INTEGRATIONS.md)
+2. **Cache machine data only with explicit permission.** If BCRS authorises it, keep stable locations and hours separately from fast-changing status. Agree on retention for each field, preserve the original check time and invalidate unavailable machines promptly. Permission would determine whether the former two-minute cache is appropriate.
+3. **Show the ordinary route while return stops load.** The backend already computes it first. Showing it immediately would give the traveller a usable itinerary while verified return options arrive.
+4. **Measure each stage of a search.** Collect aggregate durations for finder lookup, OneMap routing, first visible route and final results. Compare first and repeat searches without logging personal coordinates or machine records. [Current fixture measurements](docs/VALIDATION.md#finder-cache-removal)
 
 ## Project documents
 
@@ -85,6 +92,6 @@ The included Blueprint runs the Python API, React frontend and headless Chromium
 4. Once the service is **Live**, open its HTTPS address. Sign in as `owner` with the generated password from the service’s **Environment** tab.
 5. Try **Nearest machine** from **Tampines Mall**. Then choose **Plan a journey**, keep Tampines Mall as your starting point, enter **Raffles Hall** as your destination and switch on **Return containers**. Check live labels and opening hours on the cards. An ordinary route with a machine-check error indicates the hosted service could reach OneMap but could not complete the Return Right search.
 
-Render sleeps after 15 minutes without incoming traffic. The first visit after that can take about a minute. Spin-downs, restarts and redeploys clear SQLite machine observations and the planner’s daily request counters. Provider quotas still apply. Saved familiar routes stay in your browser. [Render Free limits](https://render.com/docs/free)
+Render sleeps after 15 minutes without incoming traffic. The first visit after that can take about a minute. Spin-downs, restarts and redeploys clear the planner’s local request counters and any optional feed cache. Provider quotas still apply. Saved familiar routes stay in your browser. [Render Free limits](https://render.com/docs/free)
 
 The public `/api/health` endpoint confirms service startup. The planner and provider-backed API require the owner login. If OneMap rejects an expired token, replace it in Render and redeploy. For automatic token renewal, configure `ONEMAP_EMAIL` and `ONEMAP_PASSWORD` and clear `ONEMAP_TOKEN`. [Render Blueprints](https://render.com/docs/infrastructure-as-code)
