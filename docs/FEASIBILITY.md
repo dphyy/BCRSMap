@@ -8,7 +8,7 @@ OneMap geometry, initial waiting, mode filtering and onward departure times are 
 
 ## Website-backed machine access now works
 
-The owner supplied a screenshot of the official finder and defined the labels: In Operation means accepting containers, Filling Fast means nearly full and should be avoided, and Bin Full means full. Normal browser access to the [official finder](https://returnright.sg/p/find-my-nearest-rvm) succeeded. Its public application is embedded at `https://returnright.sg/px/`.
+The owner supplied a screenshot of the official finder and defined the labels: In Operation means accepting containers, Filling Fast means nearly full and should be avoided, and Bin Full means full. Normal browser access to the official finder succeeded. The public finder page embeds the search application.
 
 The browser showed the searched Raffles Hall area with nearby names, addresses and statuses matching the structure in the owner's screenshot. Opening the UTown card exposed its address, postal code and daily 24-hour opening schedule. A coordinate-string search failed, while postal/address searches worked; the collector therefore reverse-geocodes endpoint coordinates first and uses a new page for each search, avoiding the finder's retained cards after a failed search.
 

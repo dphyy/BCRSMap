@@ -14,11 +14,11 @@ For example, on a trip from **Tampines Mall to Raffles Hall**, the planner can c
 
 ## Find a nearby machine
 
-Open **Nearest machine**, choose a starting point and select **Find nearest machine**. The app checks up to ten nearby finder listings and shows up to three eligible machines, ranked by OneMap walking distance. A machine across the road can look closer on the official map yet require a longer walk to reach a crossing. Select a result for directions, the machine address and any published access notes. While the planner compares walks, it can show the first verified route on the map. If a nearby machine is operating but its access hours or walking directions prevent a recommendation, its name, address and reason appear under **Other nearby machines**.
+Open **Nearest machine**, choose a starting point and select **Find nearest machine**. The app checks up to ten nearby finder listings and shows up to three eligible machines, ranked by OneMap walking distance. A machine across the road can look closer on the official map yet require a longer walk to reach a crossing. Select a result for directions and the machine address. While the planner compares walks, it can show the first verified route on the map. If a nearby machine is operating but its access hours or walking directions prevent a recommendation, its name, address and reason appear under **Other nearby machines**.
 
 ## How availability works
 
-The planner uses the latest label it reads on the official Return Right finder. **In Operation** means the machine is accepting containers. **Filling Fast**, **Bin Full**, offline and unrecognised statuses are excluded from recommendations. The app checks published opening hours against your estimated arrival and flags machines whose hours are unknown. Each result shows when the website was checked. The label can change before you arrive. [Official machine finder](https://returnright.sg/p/find-my-nearest-rvm)
+The planner uses the latest label it reads on the official Return Right finder. **In Operation** means the machine is accepting containers. **Filling Fast**, **Bin Full**, offline and unrecognised statuses are excluded from recommendations. The app checks published opening hours against your estimated arrival and flags machines whose hours are unknown. Each result shows when the website was checked. The label can change before you arrive.
 
 Nearest-machine searches check the finder again each time. Journeys can reuse a recent check and keep verified stops if another area times out. If no stop can be verified, the journey view can still show the ordinary route. In hosted checks across several parts of Singapore, successful nearby searches took about 38–42 seconds. [Regional checks and finder comparisons](docs/VALIDATION.md#regional-acceptance-checks-on-render)
 
@@ -58,6 +58,8 @@ npm --prefix web run build
 Or use `make check`. GitHub Actions runs the same checks. Tests use synthetic fixtures and mock transports; they never consume your live provider quota. See [validation evidence](docs/VALIDATION.md).
 
 ## Personal-use boundaries
+
+The Render configuration uses the Return Right website. BCRS restricts caching and external links and sets conditions on reuse. An owner login limits the audience. Written clearance for hosted collection, caching and display is still unconfirmed. Ordinary routing works independently. Both recycling features also support an operator-approved feed. Read the [provider terms review](docs/INTEGRATIONS.md#provider-terms-review--6-december-2026) before enabling machine lookups on a host.
 
 The local server binds to `127.0.0.1`. For access from a phone away from home, use the Render deployment below. API credentials remain in Python, journey history is not persisted, and transport preferences and explicitly saved familiar routes stay in the browser.
 

@@ -19,7 +19,7 @@ Planning baseline: 5 December 2026. Distinguish proposed design choices from ver
 
 ## Evidence and limitations
 
-- The official [Return Right machine finder](https://returnright.sg/p/find-my-nearest-rvm) is the consumer reference. Its existence does not establish an officially supported third-party feed.
+- The official Return Right machine finder is the consumer reference. Its existence does not establish an officially supported third-party feed.
 - [BCRSTracking configuration](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/config/config.go) was inspected during planning: defaults were 8 requests/second, burst 16, eight workers, 15-minute directory polling and five-minute bin polling. These are author choices, not BCRS-approved limits.
 - Its [HTTP client](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/client/bcrs_client.go) uses a shared token bucket for outbound attempts and token acquisition. The inspected implementation did not honour `Retry-After` and retried `403` responses. Re-inspect at a pinned commit before adopting code.
 - Its [poller](https://github.com/TheDJVG/BCRSTracking/blob/main/internal/poller/poller.go) obtains operating state through locations and polls bins for all known non-deleted machines. An on-demand scheduler is a planned change, not an existing configuration option.
