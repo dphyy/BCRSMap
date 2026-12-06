@@ -103,8 +103,7 @@ def machine_from_card(card: dict, point: Point, *, address_estimate=True) -> Mac
         lat=point.lat,
         lng=point.lng,
         address=card["address"],
-        access=card.get("access", "")
-        or "Use the website's address and on-site signs to find the machine.",
+        access="Follow the signs on site to find the machine.",
         hours=website_hours(card.get("hours", "")),
         operating=Observation(status="available" if state != "unknown" else "unknown", **common),
         capacity=Observation(status=state, **common),
@@ -128,8 +127,7 @@ def label_key(card):
 CARD_LIST = r"""elements => elements.slice(0, 10).map(el => ({
     name: el.querySelector('h5')?.innerText.trim() || '',
     address: el.querySelector('p')?.innerText.trim() || '',
-    status: el.querySelector('.badge')?.innerText.trim() || '',
-    access: (el.querySelector('small')?.innerText || '').replace(/^Note:\s*/i, '').trim()
+    status: el.querySelector('.badge')?.innerText.trim() || ''
 }))"""
 
 

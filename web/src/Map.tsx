@@ -52,7 +52,7 @@ export default function JourneyMap(props: Props) {
       "https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png",
       {
         attribution:
-          '<a href="https://www.onemap.gov.sg/">OneMap</a> © contributors | Singapore Land Authority',
+          '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" width="20" height="20" alt="" /> <a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener noreferrer">OneMap</a> © contributors | <a href="https://www.sla.gov.sg/" target="_blank" rel="noopener noreferrer">Singapore Land Authority</a>',
         maxZoom: 19,
       },
     ).addTo(instance);

@@ -22,7 +22,6 @@ import {
   TrainFront,
   X,
   WifiOff,
-  ExternalLink,
 } from "lucide-react";
 import { FamiliarRoutes } from "./FamiliarRoutes";
 import JourneyMap from "./Map";
@@ -611,9 +610,19 @@ function App() {
       <div className={`source-banner ${source === "live" ? "live" : ""}`}>
         <Info size={15} />
         <span>
-          {!config.routingReady
-            ? "Live routing requires OneMap credentials."
-            : "Live routes from OneMap · Machine status from Return Right"}
+          {config.routingReady
+            ? "OneMap location and route data"
+            : "Live routing requires OneMap credentials."}
+          {" · "}
+          <a
+            href="https://www.onemap.gov.sg/legal/opendatalicence.html"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Singapore Open Data Licence
+          </a>
+          {config.machineSource === "website" &&
+            " · Machine status from Return Right"}
         </span>
         {!online && (
           <strong>
@@ -857,18 +866,9 @@ function App() {
               <Info size={18} />
               <span>
                 {error}
-                {nearest && online && (
-                  <>
-                    {" "}
-                    <a
-                      href="https://returnright.sg/p/find-my-nearest-rvm"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open the official machine finder
-                    </a>
-                  </>
-                )}
+                {nearest &&
+                  online &&
+                  " You can also check the Return Right machine finder."}
               </span>
             </div>
           )}
@@ -1266,17 +1266,10 @@ function App() {
               )}
               {machineDetail.locationBasis === "address" && (
                 <p>
-                  Address-based map position; follow the access notes to locate
-                  the machine.
+                  This pin marks the postal address. Follow the signs on site to
+                  find the machine.
                 </p>
               )}
-              <a
-                href="https://returnright.sg/p/find-my-nearest-rvm"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Check the official machine finder <ExternalLink size={14} />
-              </a>
             </div>
           )}
         </section>
@@ -1354,15 +1347,6 @@ function App() {
                 </p>
               </section>
             </div>
-            <a
-              className="secondary-button"
-              href="https://returnright.sg/faq"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Container eligibility and scheme information{" "}
-              <ExternalLink size={15} />
-            </a>
           </section>
         </dialog>
       )}

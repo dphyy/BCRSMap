@@ -776,9 +776,9 @@ button:active {
   font-family: "DM Sans", sans-serif;
 }
 .leaflet-control-attribution {
-  font-size: 9px !important;
-  color: #7b9186 !important;
-  background: #ffffffb8 !important;
+  font-size: 11px !important;
+  color: #354e43 !important;
+  background: #fffffff0 !important;
   padding: 3px 6px !important;
 }
 .leaflet-control-zoom {

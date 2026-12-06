@@ -32,6 +32,7 @@ def test_website_status_is_used_without_inventing_fill_percentage(label, eligibl
             "status": label,
             "checked_at": now,
             "hours": "Mon - Sun: 24 Hrs",
+            "access": "Previously cached finder instructions",
         },
         PLACES[0],
     )
@@ -40,6 +41,7 @@ def test_website_status_is_used_without_inventing_fill_percentage(label, eligibl
     assert machine.capacity.source_updated_at is None
     assert machine.capacity.website_checked_at == now
     assert machine.location_basis == "address"
+    assert "Previously cached" not in machine.access
 
 
 def test_cached_website_status_cannot_be_rejuvenated_by_fetch_time():
